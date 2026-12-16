@@ -304,7 +304,7 @@ class TestControlsStateControl:
     """Test state_control when system is enabled and active."""
     self._set_selfdrive_state(enabled=True, active=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.enabled is True
     assert CC.latActive is True
@@ -316,7 +316,7 @@ class TestControlsStateControl:
     """Test state_control when system is disabled."""
     self._set_selfdrive_state(enabled=False, active=False)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.enabled is False
     assert CC.latActive is False
@@ -325,7 +325,7 @@ class TestControlsStateControl:
     """Test state_control with temporary steering fault."""
     self._set_car_state(steerFaultTemporary=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.latActive is False
 
@@ -333,7 +333,7 @@ class TestControlsStateControl:
     """Test state_control with permanent steering fault."""
     self._set_car_state(steerFaultPermanent=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.latActive is False
 
@@ -341,7 +341,7 @@ class TestControlsStateControl:
     """Test state_control at standstill when car doesn't support steer at standstill."""
     self._set_car_state(vEgo=0.0, standstill=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # If the car doesn't support steerAtStandstill, latActive should be False
     if not self.controls.CP.steerAtStandstill:
@@ -351,7 +351,7 @@ class TestControlsStateControl:
     """Test that left blinker is set during left lane change."""
     self._set_model_v2(laneChangeState=LaneChangeState.laneChangeStarting, laneChangeDirection=LaneChangeDirection.left)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.leftBlinker is True
     assert CC.rightBlinker is False
@@ -360,7 +360,7 @@ class TestControlsStateControl:
     """Test that right blinker is set during right lane change."""
     self._set_model_v2(laneChangeState=LaneChangeState.laneChangeStarting, laneChangeDirection=LaneChangeDirection.right)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.leftBlinker is False
     assert CC.rightBlinker is True
@@ -370,7 +370,7 @@ class TestControlsStateControl:
     steer_angle = 10.0  # degrees
     self._set_car_state(steeringAngleDeg=steer_angle)
 
-    CC, lac_log = self.controls.state_control()
+    _CC, _lac_log = self.controls.state_control()
 
     # Curvature should be non-zero for non-zero steering angle
     assert self.controls.curvature != 0.0
@@ -382,7 +382,7 @@ class TestControlsStateControl:
     # controlsd prefers lateralManeuverPlan when valid; invalidate it to exercise the model path
     self.mock_sm.valid['lateralManeuverPlan'] = False
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Desired curvature should move toward the model value (rate-limited by clip_curvature)
     assert self.controls.desired_curvature > 0.0
@@ -397,7 +397,7 @@ class TestControlsStateControl:
     # Model requests zero curvature; the plan value must win
     self._set_model_v2(desiredCurvature=0.0)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert self.controls.desired_curvature > 0.0
     assert CC.actuators.curvature == pytest.approx(self.controls.desired_curvature)
@@ -409,7 +409,7 @@ class TestControlsStateControl:
     msg.onroadEvents[0].overrideLongitudinal = True
     self._set_onroad_events(msg.as_reader().onroadEvents)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # longActive should be False when there's an override
     if self.controls.CP.openpilotLongitudinalControl:
@@ -422,7 +422,7 @@ class TestControlsStateControl:
     self._set_live_parameters(stiffnessFactor=stiffness, steerRatio=steer_ratio)
 
     # Should not raise - verify the method runs without error
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
     assert CC is not None
 
   def test_state_control_lat_controller_reset_when_inactive(self):
@@ -432,7 +432,7 @@ class TestControlsStateControl:
     # Set some state in the lateral controller
     self.controls.LaC.sat_time = 1.0
 
-    CC, lac_log = self.controls.state_control()
+    _CC, _lac_log = self.controls.state_control()
 
     # The controller should have been reset
     assert self.controls.LaC.sat_time == 0.0
@@ -441,7 +441,7 @@ class TestControlsStateControl:
     """Test that longitudinal controller resets when longActive is False."""
     self._set_selfdrive_state(enabled=False, active=False)
 
-    CC, lac_log = self.controls.state_control()
+    _CC, _lac_log = self.controls.state_control()
 
     # Long controller state should be off
     assert self.controls.LoC.long_control_state == LongCtrlState.off
@@ -450,7 +450,7 @@ class TestControlsStateControl:
     """Test that accel output is zero when system is disabled."""
     self._set_selfdrive_state(enabled=False, active=False)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.actuators.accel == 0.0
 
@@ -531,7 +531,7 @@ class TestControlsActuatorSafety:
 
   def test_state_control_outputs_finite(self):
     """Test that state_control always outputs finite actuator values."""
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # All numeric actuator fields should be finite
     for field in ACTUATOR_FIELDS:
@@ -910,7 +910,7 @@ class TestControlsIntegration:
     """Test control cycle when system is disabled."""
     self._setup_complete_sm(enabled=False, active=False)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.enabled is False
     assert CC.latActive is False
@@ -922,7 +922,7 @@ class TestControlsIntegration:
     """Test control cycle at high speed."""
     self._setup_complete_sm(vEgo=30.0, enabled=True, active=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC.enabled is True
     assert CC.latActive is True
@@ -931,7 +931,7 @@ class TestControlsIntegration:
     """Test control cycle at low speed."""
     self._setup_complete_sm(vEgo=0.5, enabled=True, active=True)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # At low speed, latActive depends on steerAtStandstill capability
     # Just verify no error occurs
@@ -1116,7 +1116,7 @@ class TestControlsNaNInfHandling:
   def test_nan_accel_replaced_with_zero(self):
     """Test that NaN accel is replaced with 0.0."""
     # Run state_control to get initial CC
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Inject NaN into accel
     CC.actuators.accel = float('nan')
@@ -1133,7 +1133,7 @@ class TestControlsNaNInfHandling:
 
   def test_inf_torque_replaced_with_zero(self):
     """Test that Inf torque is replaced with 0.0."""
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Inject Inf into torque
     CC.actuators.torque = float('inf')
@@ -1149,7 +1149,7 @@ class TestControlsNaNInfHandling:
 
   def test_negative_inf_steering_angle_replaced_with_zero(self):
     """Test that -Inf steeringAngleDeg is replaced with 0.0."""
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Inject -Inf
     CC.actuators.steeringAngleDeg = float('-inf')
@@ -1165,7 +1165,7 @@ class TestControlsNaNInfHandling:
 
   def test_finite_values_unchanged(self):
     """Test that finite values are not modified."""
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Set specific finite values
     original_accel = 1.5
@@ -1593,7 +1593,7 @@ class TestControlsVehicleModelUpdate:
     self._setup_default_sm(stiffnessFactor=0.01)
 
     # state_control clamps to max(stiffnessFactor, 0.1)
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Should not raise - the clamp should prevent issues
     assert CC is not None
@@ -1603,7 +1603,7 @@ class TestControlsVehicleModelUpdate:
     self._setup_default_sm(steerRatio=0.01)
 
     # state_control clamps to max(steerRatio, 0.1)
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     # Should not raise - the clamp should prevent issues
     assert CC is not None
@@ -1612,6 +1612,6 @@ class TestControlsVehicleModelUpdate:
     """Test that normal parameters work correctly."""
     self._setup_default_sm(stiffnessFactor=1.5, steerRatio=16.0)
 
-    CC, lac_log = self.controls.state_control()
+    CC, _lac_log = self.controls.state_control()
 
     assert CC is not None

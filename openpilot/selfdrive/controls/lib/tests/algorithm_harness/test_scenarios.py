@@ -140,7 +140,7 @@ class TestSchemaValidation:
   def test_validate_extra_columns_ok(self):
     """Test validation passes with extra columns."""
     columns = REQUIRED_COLUMNS + ['custom_column', 'another_custom']
-    is_valid, missing = validate_schema(columns)
+    is_valid, _missing = validate_schema(columns)
     assert is_valid
 
   def test_optional_column_defaults(self):
@@ -164,7 +164,7 @@ class TestHighwayStraight:
 
   def test_generate_basic(self):
     """Test basic generation."""
-    scenario, metadata = generate_highway_straight()
+    scenario, _metadata = generate_highway_straight()
     assert len(scenario) > 0
     assert scenario.name == "highway_straight_baseline"
 
@@ -197,7 +197,7 @@ class TestTightSCurve:
 
   def test_generate_basic(self):
     """Test basic generation."""
-    scenario, metadata = generate_tight_s_curve()
+    scenario, _metadata = generate_tight_s_curve()
     assert len(scenario) > 0
     assert "curve" in scenario.name.lower()
 

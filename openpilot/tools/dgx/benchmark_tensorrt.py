@@ -15,6 +15,7 @@ import os
 import time
 
 import numpy as np
+import sys
 
 
 def build_engine(onnx_path: str, fp16: bool = True, verbose: bool = False):
@@ -166,4 +167,4 @@ def main():
 
 
 if __name__ == "__main__":
-  exit(main())
+  sys.exit(main())

@@ -23,11 +23,11 @@ except ImportError:
   QAT_AVAILABLE = False
 
 __all__ = [
+  "QAT_AVAILABLE",
+  "ExportConfig",
   "QuantizationConfig",
-  "prepare_qat",
   "convert_to_quantized",
   "export_onnx",
   "export_tensorrt",
-  "ExportConfig",
-  "QAT_AVAILABLE",
+  "prepare_qat",
 ]

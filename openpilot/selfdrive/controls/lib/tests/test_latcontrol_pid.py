@@ -108,7 +108,7 @@ class TestLatControlPIDUpdateInactive:
     VM = create_mock_vm(mocker, steer_from_curvature=0.1)
     params = create_mock_params(mocker)
 
-    torque, angle, log = controller.update(
+    torque, _angle, log = controller.update(
       active=False, CS=CS, VM=VM, params=params, steer_limited_by_safety=False, desired_curvature=0.01, curvature_limited=False, lat_delay=0.1
     )
 

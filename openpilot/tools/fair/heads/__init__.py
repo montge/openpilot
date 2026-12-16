@@ -10,7 +10,7 @@ from openpilot.tools.fair.heads.depth import (
 )
 
 __all__ = [
-  "DepthHead",
   "DPTDepthHead",
+  "DepthHead",
   "LinearDepthHead",
 ]

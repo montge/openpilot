@@ -71,7 +71,7 @@ class TestLatControlAngleProperties:
     VM = create_mock_vm(mocker, steer_from_curvature=desired_curvature * 10)
     params = create_mock_params(mocker)
 
-    torque, angle, _ = controller.update(
+    torque, _angle, _ = controller.update(
       active=True, CS=CS, VM=VM, params=params, steer_limited_by_safety=False, desired_curvature=desired_curvature, curvature_limited=False, lat_delay=0.1
     )
 

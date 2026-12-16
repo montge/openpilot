@@ -27,6 +27,7 @@ import os
 import time
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import sys
 
 # Frame buffer for sharing between capture thread and HTTP handler
 class FrameBuffer:
@@ -234,4 +235,4 @@ def main():
 
 
 if __name__ == "__main__":
-  exit(main())
+  sys.exit(main())

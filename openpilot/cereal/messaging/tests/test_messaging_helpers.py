@@ -121,15 +121,6 @@ class TestPubSubSockHelpers:
     assert sock is not None
 
 
-class TestResetContext:
-  """Test reset_context function."""
-
-  def test_reset_context_runs(self):
-    """Test reset_context doesn't raise."""
-    # Just verify it runs without error
-    messaging.reset_context()
-
-
 class TestServiceListIntegration:
   """Test messaging integration with SERVICE_LIST."""
 

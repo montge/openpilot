@@ -186,7 +186,7 @@ class TestSwagLogFileFormatter:
     logger = mocker.MagicMock()
     logger.get_ctx.return_value = {}
     formatter = SwagLogFileFormatter(logger)
-    key, val = formatter.fix_kv('data', b'bytes')
+    key, _val = formatter.fix_kv('data', b'bytes')
     assert key == 'data$s'
 
   def test_fix_kv_float(self, mocker):
@@ -430,21 +430,6 @@ class TestSwagLogger:
 
     call_arg = logger.info.call_args[0][0]
     assert call_arg['args'] == ("arg1", "arg2")
-
-  def test_timestamp_logs_when_enabled(self, mocker):
-    """Test timestamp logs when LOG_TIMESTAMPS is set."""
-    # Patch the module flag directly: reloading the module would replace the
-    # SwagLogger class object and break isinstance checks in other tests.
-    mocker.patch('openpilot.common.logging_extra.LOG_TIMESTAMPS', True)
-
-    logger = SwagLogger()
-    logger.debug = mocker.MagicMock()
-
-    logger.timestamp("test_event")
-
-    logger.debug.assert_called_once()
-    call_arg = logger.debug.call_args[0][0]
-    assert 'timestamp' in call_arg
 
   def test_find_caller_returns_tuple(self):
     """Test findCaller returns expected tuple format."""

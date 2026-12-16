@@ -17,14 +17,14 @@ class MockCarInterface(CarInterfaceBase):
   def __init__(self, CP):
     self.CP = CP
     self.frame = 0
-    self.CC = None
-    self.CS = None
+    self.CC = None  # ty: ignore[invalid-assignment]
+    self.CS = None  # ty: ignore[invalid-assignment]
 
   @staticmethod
   def _get_params(ret, candidate, fingerprint, car_fw, alpha_long, is_release, docs):
     return ret
 
-  def update(self, can_list):
+  def update(self, can_packets):
     """Return a mock CarState"""
     cs = structs.CarState()
     cs.vEgo = 10.0
@@ -33,7 +33,7 @@ class MockCarInterface(CarInterfaceBase):
     cs.cruiseState.speed = 30.0
     return cs
 
-  def apply(self, CC, now_nanos):
+  def apply(self, c, now_nanos=None):
     """Return mock actuators output and empty can sends"""
     return structs.CarControl.Actuators(), []
 
@@ -48,7 +48,7 @@ class MockRadarInterface(RadarInterfaceBase):
     self.CP = CP
     self.frame = 0
 
-  def update(self, can_packets):
+  def update(self, can_strings):
     self.frame += 1
     if (self.frame % 5) == 0:
       return structs.RadarData()
@@ -98,7 +98,7 @@ class TestCanCommCallbacks:
     mock_messaging = mocker.patch('openpilot.selfdrive.car.card.messaging')
     mock_messaging.drain_sock.return_value = []
 
-    can_recv, can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
+    can_recv, _can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
     result = can_recv(wait_for_one=False)
 
     assert result == []
@@ -119,7 +119,7 @@ class TestCanCommCallbacks:
     mock_messaging = mocker.patch('openpilot.selfdrive.car.card.messaging')
     mock_messaging.drain_sock.return_value = [mock_can_frame]
 
-    can_recv, can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
+    can_recv, _can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
     result = can_recv(wait_for_one=True)
 
     assert len(result) == 1
@@ -136,7 +136,7 @@ class TestCanCommCallbacks:
     mock_to_capnp = mocker.patch('openpilot.selfdrive.car.card.can_list_to_can_capnp')
     mock_to_capnp.return_value = b'capnp_data'
 
-    can_recv, can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
+    _can_recv, can_send = can_comm_callbacks(mock_logcan, mock_sendcan)
     from opendbc.car.can_definitions import CanData
 
     can_send([CanData(0x100, b'\x01\x02', 0)])
@@ -192,7 +192,6 @@ class TestCarInit:
       "IsReleaseBranch": False,
       "OpenpilotEnabledToggle": False,  # Disables controller
       "IsMetric": True,
-      "ExperimentalMode": False,
       "AlphaLongitudinalEnabled": False,
     }.get(key, False)
     mock_params.get.return_value = None
@@ -226,7 +225,6 @@ class TestCarInit:
       "IsReleaseBranch": False,
       "OpenpilotEnabledToggle": True,
       "IsMetric": True,
-      "ExperimentalMode": False,
     }.get(key, False)
     mock_params.get.return_value = None
     mock_params_class.return_value = mock_params
@@ -307,8 +305,8 @@ class TestVCruiseHelperIntegration:
     assert car_obj.v_cruise_helper.CP.pcmCruise is False
     assert car_obj.v_cruise_helper.v_cruise_kph == V_CRUISE_UNSET
 
-  def test_is_metric_and_experimental_mode_loaded(self, mocker):
-    """Test that is_metric and experimental_mode are loaded from params"""
+  def test_is_metric_and_initial_cruise_speed_loaded(self, mocker):
+    """Test that is_metric and the initial cruise speed are loaded from params"""
     mocker.patch('openpilot.selfdrive.car.card.messaging')
     mock_params_class = mocker.patch('openpilot.selfdrive.car.card.Params')
 
@@ -317,14 +315,13 @@ class TestVCruiseHelperIntegration:
       "IsReleaseBranch": False,
       "OpenpilotEnabledToggle": True,
       "IsMetric": True,
-      "ExperimentalMode": True,
     }.get(key, False)
-    mock_params.get.return_value = None
+    mock_params.get.side_effect = lambda key, **kwargs: {"InitialCruiseSpeedKph": 105}.get(key)
     mock_params_class.return_value = mock_params
 
     CP = car.CarParams.new_message(
       carFingerprint="MOCK",
-      openpilotLongitudinalControl=True,  # Required for experimental mode
+      openpilotLongitudinalControl=True,
     )
 
     mock_ci = MockCarInterface(CP)
@@ -335,7 +332,7 @@ class TestVCruiseHelperIntegration:
     car_obj = Car(CI=mock_ci, RI=mock_ri)
 
     assert car_obj.is_metric is True
-    assert car_obj.experimental_mode is True
+    assert car_obj.initial_cruise_speed == 105
 
 
 class TestControlsUpdate:
@@ -491,7 +488,6 @@ class TestSecOCKey:
       "IsReleaseBranch": False,  # Not release branch allows SecOC loading
       "OpenpilotEnabledToggle": True,
       "IsMetric": False,
-      "ExperimentalMode": False,
     }.get(key, False)
     # Return a valid 32-character hex key (16 bytes)
     mock_params.get.side_effect = lambda key, **kwargs: {

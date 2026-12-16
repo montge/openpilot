@@ -71,7 +71,7 @@ class TestGPUDetection:
     assert gpu is not None
 
     # All modern GPUs should support FP16
-    assert gpu.supports_fp16
+    assert gpu.supports_fp16()
 
   @requires_gpu
   def test_best_gpu_selection(self):
@@ -191,6 +191,53 @@ class TestModelLoading:
 
     assert len(onnx_files) > 0 or len(pkl_files) > 0, f"No model files found in {model_dir}"
 
+def _pb_field(field_id: int, payload: bytes | int) -> bytes:
+  """Encode one protobuf field (varint or length-delimited); values here all fit in one varint byte."""
+  if isinstance(payload, int):
+    return bytes([field_id << 3, payload])
+  return bytes([(field_id << 3) | 2, len(payload)]) + payload
+
+
+def _pb_value_info(name: str, shape: tuple[int, ...]) -> bytes:
+  dims = b"".join(_pb_field(1, _pb_field(1, d)) for d in shape)       # TensorShapeProto.dim[].dim_value
+  tensor_type = _pb_field(1, 1) + _pb_field(2, dims)                  # elem_type=FLOAT, shape
+  return _pb_field(1, name.encode()) + _pb_field(2, _pb_field(1, tensor_type))
+
+
+class TestMakeMetadataDict:
+  """make_metadata_dict against a hand-encoded ONNX header, so it runs without the LFS models."""
+
+  def _write_model(self, tmp_path: Path, props: dict[str, str]) -> Path:
+    graph = _pb_field(11, _pb_value_info("img", (1, 12, 4))) + _pb_field(12, _pb_value_info("outputs", (1, 9)))
+    model = _pb_field(7, graph) + b"".join(_pb_field(14, _pb_field(1, k.encode()) + _pb_field(2, v.encode())) for k, v in props.items())
+    path = tmp_path / "model.onnx"
+    path.write_bytes(model)
+    return path
+
+  def test_reads_shapes_and_slices(self, tmp_path: Path):
+    import codecs
+    import pickle
+    from openpilot.tools.dgx.model_runner import make_metadata_dict
+
+    slices = {"plan": slice(0, 4), "pose": slice(4, 9)}
+    encoded = codecs.encode(pickle.dumps(slices), "base64").decode().replace("\n", "")
+    assert len(encoded) < 128  # keep the fixture inside _pb_field's single-byte lengths
+    path = self._write_model(tmp_path, {"output_slices": encoded, "model_checkpoint": "abc"})
+
+    metadata = make_metadata_dict(path)
+
+    assert metadata["input_shapes"] == {"img": (1, 12, 4)}
+    assert metadata["output_shapes"] == {"outputs": (1, 9)}
+    assert metadata["output_slices"] == slices
+    assert metadata["model_checkpoint"] == "abc"
+
+  def test_missing_output_slices_raises(self, tmp_path: Path):
+    from openpilot.tools.dgx.model_runner import make_metadata_dict
+
+    with pytest.raises(AssertionError, match="output_slices"):
+      make_metadata_dict(self._write_model(tmp_path, {"model_checkpoint": "abc"}))
+
+
 class TestSupercomboContract:
   """Contract tests against the combined driving_supercombo.onnx.
 
@@ -213,7 +260,7 @@ class TestSupercomboContract:
   def metadata(self) -> dict:
     if not self.MODEL_PATH.exists():
       pytest.skip(f"{self.MODEL_PATH} not found")
-    from openpilot.selfdrive.modeld.get_model_metadata import make_metadata_dict
+    from openpilot.tools.dgx.model_runner import make_metadata_dict
 
     try:
       return make_metadata_dict(self.MODEL_PATH)

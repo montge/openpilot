@@ -310,7 +310,7 @@ class TestUpdateEvents:
 
   def test_update_events_adds_initializing_when_not_initialized(self, mocker):
     """Test that selfdriveInitializing event is added when not initialized."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = False
 
     CS = make_car_state(can_valid=True)
@@ -365,7 +365,7 @@ class TestUpdateEvents:
 
   def test_update_events_pedal_pressed_gas(self, mocker):
     """Test that pedalPressed event is added on gas press with disengage setting."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.disengage_on_accelerator = True
     sd.CS_prev = make_car_state(gas_pressed=False)
@@ -377,7 +377,7 @@ class TestUpdateEvents:
 
   def test_update_events_pedal_pressed_brake(self, mocker):
     """Test that pedalPressed event is added on brake press when not standing."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.CS_prev = make_car_state(brake_pressed=False)
 
@@ -388,7 +388,7 @@ class TestUpdateEvents:
 
   def test_update_events_can_timeout(self, mocker):
     """Test that canBusMissing event is added on CAN timeout."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
 
     CS = make_car_state(can_valid=True, can_timeout=True)
@@ -398,7 +398,7 @@ class TestUpdateEvents:
 
   def test_update_events_can_error(self, mocker):
     """Test that canError event is added when CAN is invalid."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
 
     CS = make_car_state(can_valid=False, can_timeout=False)
@@ -481,7 +481,7 @@ class TestUpdateEvents:
 
   def test_update_events_startup_event_added_once(self, mocker):
     """Test that startup event is added only once."""
-    sd, mock_sm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.startup_event = EventName.startup
 
@@ -665,7 +665,7 @@ class TestAlertHandling:
 
   def test_update_alerts_creates_alerts_from_events(self, mocker):
     """Test that update_alerts creates alerts from current events."""
-    sd, mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm, _mock_pm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.enabled = False
     sd.personality = log.LongitudinalPersonality.standard
@@ -681,7 +681,7 @@ class TestAlertHandling:
 
   def test_update_alerts_clears_no_entry_when_enabled(self, mocker):
     """Test that NO_ENTRY alerts are cleared when enabled."""
-    sd, mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm, _mock_pm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.enabled = True
     sd.personality = log.LongitudinalPersonality.standard
@@ -714,7 +714,7 @@ class TestPublishSelfdriveState:
 
   def test_publish_selfdrivestate_sends_message(self, mocker):
     """Test that publish_selfdriveState sends the selfdriveState message."""
-    sd, mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.enabled = True
     sd.active = True
@@ -727,12 +727,11 @@ class TestPublishSelfdriveState:
 
   def test_publish_selfdrivestate_includes_correct_state(self, mocker):
     """Test that published state reflects internal state."""
-    sd, mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.enabled = True
     sd.active = True
     sd.state_machine.state = State.enabled
-    sd.experimental_mode = True
     sd.personality = log.LongitudinalPersonality.aggressive
 
     CS = make_car_state(can_valid=True)
@@ -743,11 +742,11 @@ class TestPublishSelfdriveState:
     assert ss.enabled is True
     assert ss.active is True
     assert ss.state == State.enabled
-    assert ss.experimentalMode is True
+    assert ss.personality == log.LongitudinalPersonality.aggressive
 
   def test_publish_onroad_events_on_change(self, mocker):
     """Test that onroadEvents is published when events change."""
-    sd, mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
+    sd, _mock_sm, mock_pm = self._create_selfdrived(mocker, brand='toyota')
     sd.initialized = True
     sd.events_prev = []
     sd.personality = log.LongitudinalPersonality.standard

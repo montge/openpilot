@@ -128,8 +128,8 @@ pip install tensorrt
 
 ### Model loading errors (ONNX)
 ```bash
-# Ensure models are downloaded (git-lfs required)
-git lfs pull
+# Ensure models are downloaded (upstream's LFS client; stock git-lfs no longer fetches them)
+./lfs.py pull
 
 # Or copy models manually
 scp user@source:/path/to/models/*.onnx openpilot/selfdrive/modeld/models/

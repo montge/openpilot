@@ -80,7 +80,7 @@ while true; do
     # Listen for connection and serve frame
     # Using socat for simplicity (install with: pkg install socat)
     if command -v socat &> /dev/null; then
-        socat TCP-LISTEN:$PORT,reuseaddr,fork EXEC:"$0 --serve-frame $CAMERA_ID"
+        socat TCP-LISTEN:"$PORT",reuseaddr,fork EXEC:"$0 --serve-frame $CAMERA_ID"
     else
         echo "Install socat for HTTP server: pkg install socat"
         echo ""
@@ -94,7 +94,7 @@ while true; do
             frame_num=$((frame_num + 1))
 
             # Keep only last 10 frames
-            if [ $frame_num -gt 10 ]; then
+            if [ "$frame_num" -gt 10 ]; then
                 rm -f "$TEMP_DIR/frame_$((frame_num - 11)).jpg"
             fi
 

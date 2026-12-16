@@ -171,8 +171,8 @@ LFS not initialized or network issues.
 
 **Solution:**
 ```bash
-git lfs install
-git lfs pull
+./lfs.py install
+./lfs.py pull
 ```
 
 ### "No space left on device"

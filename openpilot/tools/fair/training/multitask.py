@@ -175,7 +175,7 @@ class UncertaintyWeights(_BaseModule):
 
     for task, loss in losses.items():
       log_var = self.log_vars[task]
-      # Loss = (1/2σ²) * L + log(σ) = (1/2)exp(-log_var) * L + (1/2)log_var
+      # Loss = (1/(2*sigma^2)) * L + log(sigma) = (1/2)exp(-log_var) * L + (1/2)log_var
       precision = torch.exp(-log_var)
       weighted = 0.5 * precision * loss + 0.5 * log_var
       total_loss = total_loss + weighted
@@ -323,7 +323,7 @@ class MultiTaskTrainer:
 
     # Combine losses
     if self.uncertainty is not None:
-      total_loss, weights = self.uncertainty(task_losses)
+      total_loss, _weights = self.uncertainty(task_losses)
     else:
       total_loss = sum(self.config.task_weights.get(task, 1.0) * loss for task, loss in task_losses.items())
 

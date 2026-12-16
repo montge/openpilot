@@ -199,7 +199,7 @@ class FeatureDistillationLoss(nn.Module):
     """
     # Flatten spatial dimensions if present
     if student_features.dim() == 4:
-      b, c, h, w = student_features.shape
+      b, c, _h, _w = student_features.shape
       student_features = student_features.view(b, c, -1)
       teacher_features = teacher_features.view(b, c, -1)
 

@@ -20,10 +20,8 @@ from openpilot.selfdrive.locationd.paramsd import (
   LATERAL_ACC_SENSOR_THRESHOLD,
 )
 from openpilot.selfdrive.locationd.models.car_kf import CarKalman
-from openpilot.selfdrive.locationd.test.test_locationd_scenarios import TEST_ROUTE
-from openpilot.selfdrive.test.process_replay.migration import migrate, migrate_carParams
 from openpilot.common.params import Params
-from openpilot.tools.lib.logreader import LogReader
+from opendbc.car.structs import car
 
 
 def get_random_vehicle_parameters(CP):
@@ -39,12 +37,11 @@ class TestParamsd(OpenpilotTestCase):
   def test_read_saved_params(self):
     params = Params()
 
-    lr = migrate(LogReader(TEST_ROUTE), [migrate_carParams])
-    CP = next(m for m in lr if m.which() == "carParams").carParams
+    CP = car.CarParams(carFingerprint="HONDA_CIVIC", steerRatio=15.38)
 
     msg = get_random_vehicle_parameters(CP)
     params.put("LiveParametersV2", msg.to_bytes(), block=True)
-    params.put("CarParamsPrevRoute", CP.as_builder().to_bytes(), block=True)
+    params.put("CarParamsPrevRoute", CP.to_bytes(), block=True)
 
     sr, sf, offset, p_init = retrieve_initial_vehicle_params(params, CP, replay=True, debug=True)
     np.testing.assert_allclose(sr, msg.vehicleParameters.steerRatio)
@@ -135,8 +132,7 @@ class TestParamsdConstants:
 
 def get_test_car_params():
   """Create a test CarParams with realistic values."""
-  lr = migrate(LogReader(TEST_ROUTE), [migrate_carParams])
-  return next(m for m in lr if m.which() == "carParams").carParams
+  return car.CarParams(carFingerprint="HONDA_CIVIC", steerRatio=15.38)
 
 
 class TestVehicleParamsLearnerInit:
@@ -526,9 +522,9 @@ class TestRetrieveInitialVehicleParams:
     CP = get_test_car_params()
     msg = get_random_vehicle_parameters(CP)
     params.put("LiveParametersV2", msg.to_bytes(), block=True)
-    params.put("CarParamsPrevRoute", CP.as_builder().to_bytes(), block=True)
+    params.put("CarParamsPrevRoute", CP.to_bytes(), block=True)
 
-    sr, sf, offset, _ = retrieve_initial_vehicle_params(params, CP, replay=False, debug=False)
+    _sr, sf, _offset, _ = retrieve_initial_vehicle_params(params, CP, replay=False, debug=False)
 
     # Stiffness should be reset to 1.0
     assert sf == 1.0
@@ -539,9 +535,9 @@ class TestRetrieveInitialVehicleParams:
     CP = get_test_car_params()
     msg = get_random_vehicle_parameters(CP)
     params.put("LiveParametersV2", msg.to_bytes(), block=True)
-    params.put("CarParamsPrevRoute", CP.as_builder().to_bytes(), block=True)
+    params.put("CarParamsPrevRoute", CP.to_bytes(), block=True)
 
-    sr, sf, offset, _ = retrieve_initial_vehicle_params(params, CP, replay=True, debug=False)
+    _sr, sf, _offset, _ = retrieve_initial_vehicle_params(params, CP, replay=True, debug=False)
 
     # Stiffness should match saved value
     np.testing.assert_allclose(sf, msg.vehicleParameters.stiffnessFactor)

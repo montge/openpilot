@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Setup development environment (first time)
-tools/op.sh setup           # Installs dependencies, submodules, git-lfs files
+tools/op.sh setup           # Installs dependencies, submodules, LFS files
+./lfs.py pull               # Fetch LFS files on their own (upstream's client; `git lfs pull` fetches nothing)
 source .venv/bin/activate   # Activate Python virtual environment
 
 # Build
@@ -94,6 +95,18 @@ from openpilot.common.hardware import HARDWARE
 ```
 
 Banned imports (enforced by ruff): `selfdrive`, `common`, `system`, `tools`, `third_party` without `openpilot.` prefix.
+
+## Upstream Baseline
+
+The fork tracks upstream **openpilot 1.0** (synced December 2026). Things that differ from older docs and habits:
+- **Experimental mode is gone.** Its behavior ("Autospeed") is always on wherever openpilot controls
+  longitudinal; `ExperimentalMode`, `selfdriveState.experimentalMode` and
+  `V_CRUISE_INITIAL_EXPERIMENTAL_MODE` no longer exist, and the set speed acts as a maximum.
+- **LFS is served by `./lfs.py`** from a Hugging Face bucket. `.lfsconfig` sets `fetchexclude = *`, so stock
+  `git lfs pull` is a no-op; CI workflows must call `./lfs.py pull`.
+- **UI code imports `raylib_nb as rl`**, not `pyray`.
+- **`pyzmq` is no longer a dependency.** msgq is the only transport; the shadow-device scripts that use
+  ZeroMQ import it optionally.
 
 ## Git Workflow
 
@@ -183,4 +196,5 @@ if is_nvidia_available():
 - TensorRT achieves 620x speedup over tinygrad on Blackwell GPUs
 - tinygrad CUDA backend is not optimized for Blackwell architecture
 - Training code requires PyTorch (not included in base openpilot env)
-- Models: `driving_supercombo.onnx` (combined vision+policy), `big_driving_supercombo.onnx`, `dmonitoring_model.onnx`
+- Models: `driving_supercombo.onnx` (combined vision+policy) and `dmonitoring_model.onnx`. As of 1.0 upstream no longer
+  ships `big_driving_supercombo.onnx`; the big model exists only as a precompiled `big_driving_tinygrad.pkl`.

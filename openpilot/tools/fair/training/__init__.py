@@ -27,17 +27,17 @@ from openpilot.tools.fair.training.hard_mining import (
 )
 
 __all__ = [
+  "DifficultyTracker",
   "DoRAConfig",
   "DoRALayer",
-  "apply_dora",
-  "save_dora_checkpoint",
-  "load_dora_checkpoint",
+  "FrameData",
+  "HardExampleSampler",
+  "HardMiningConfig",
   "MultiTaskConfig",
   "MultiTaskHead",
   "MultiTaskTrainer",
   "RouteDataset",
-  "FrameData",
-  "HardMiningConfig",
-  "DifficultyTracker",
-  "HardExampleSampler",
+  "apply_dora",
+  "load_dora_checkpoint",
+  "save_dora_checkpoint",
 ]

@@ -20,11 +20,11 @@ from openpilot.tools.fair.profiling.flops import (
 )
 
 __all__ = [
+  "ModelProfile",
+  "ModelStats",
+  "benchmark_throughput",
+  "count_parameters",
+  "estimate_flops",
   "profile_latency",
   "profile_memory",
-  "benchmark_throughput",
-  "ModelProfile",
-  "estimate_flops",
-  "count_parameters",
-  "ModelStats",
 ]

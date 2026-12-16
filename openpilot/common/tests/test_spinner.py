@@ -43,7 +43,7 @@ class TestSpinner:
     with Spinner():
       pass
 
-    mock_proc.kill.assert_called_once()
+    mock_proc.terminate.assert_called_once()
     mock_proc.communicate.assert_called_once_with(timeout=2.0)
 
   def test_update_with_proc(self, mocker):
@@ -133,7 +133,8 @@ class TestSpinner:
     spinner = Spinner()
     spinner.close()
 
-    mock_proc.kill.assert_called_once()
+    mock_proc.terminate.assert_called_once()
+    mock_proc.kill.assert_not_called()
     mock_proc.communicate.assert_called_once_with(timeout=2.0)
     assert spinner.spinner_proc is None
 
@@ -157,7 +158,10 @@ class TestSpinner:
     spinner.close()
 
     captured = capsys.readouterr()
-    assert "WARNING: failed to kill spinner" in captured.out
+    assert "WARNING: failed to stop spinner" in captured.out
+    # terminate first so it can restore the display, kill only after the timeout
+    mock_proc.terminate.assert_called_once()
+    mock_proc.kill.assert_called_once()
     assert spinner.spinner_proc is None
 
   def test_close_idempotent(self, mocker):
@@ -170,8 +174,8 @@ class TestSpinner:
     spinner.close()
     spinner.close()  # Second call should not error
 
-    # Kill should only be called once (first close sets spinner_proc to None)
-    mock_proc.kill.assert_called_once()
+    # Terminate should only be called once (first close sets spinner_proc to None)
+    mock_proc.terminate.assert_called_once()
 
   def test_del_calls_close(self, mocker):
     """Test that __del__ calls close."""
@@ -182,7 +186,7 @@ class TestSpinner:
     spinner = Spinner()
     spinner.__del__()
 
-    mock_proc.kill.assert_called_once()
+    mock_proc.terminate.assert_called_once()
 
   def test_exit_calls_close(self, mocker):
     """Test that __exit__ calls close with exception info."""
@@ -193,7 +197,7 @@ class TestSpinner:
     spinner = Spinner()
     spinner.__exit__(None, None, None)
 
-    mock_proc.kill.assert_called_once()
+    mock_proc.terminate.assert_called_once()
 
   def test_update_unicode(self, mocker):
     """Test update method with unicode characters."""

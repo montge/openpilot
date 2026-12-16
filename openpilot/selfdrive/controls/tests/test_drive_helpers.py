@@ -111,7 +111,7 @@ class TestClipCurvature:
     max_rate = MAX_LATERAL_JERK / (v_ego**2)
     max_delta = max_rate * DT_CTRL
 
-    result, limited = clip_curvature(v_ego, prev_curv, new_curv, roll=0.0)
+    result, _limited = clip_curvature(v_ego, prev_curv, new_curv, roll=0.0)
     # Result should be limited by jerk rate
     assert result <= prev_curv + max_delta + 0.001
 
@@ -140,7 +140,7 @@ class TestClipCurvature:
     """Very low speed should use MIN_SPEED for calculations."""
     v_ego = 0.1  # Very low
     new_curv = 0.05
-    result, limited = clip_curvature(v_ego, prev_curvature=new_curv, new_curvature=new_curv, roll=0.0)
+    result, _limited = clip_curvature(v_ego, prev_curvature=new_curv, new_curvature=new_curv, roll=0.0)
     # Should not crash and should use MIN_SPEED internally
     assert result is not None
 

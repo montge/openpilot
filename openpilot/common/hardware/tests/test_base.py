@@ -179,10 +179,10 @@ class TestHardwareBase:
 
     return ConcreteHardware()
 
-  def test_booted_returns_true(self):
-    """Test booted() returns True by default."""
+  def test_get_voltage_returns_zero(self):
+    """Test get_voltage() returns 0 by default."""
     hw = self._create_hardware()
-    assert hw.booted() is True
+    assert hw.get_voltage() == 0
 
   def test_get_os_version_returns_none(self):
     """Test get_os_version() returns None by default."""

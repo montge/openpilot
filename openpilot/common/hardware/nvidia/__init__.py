@@ -20,10 +20,10 @@ from openpilot.common.hardware.nvidia.gpu import (
 )
 
 __all__ = [
-  'NvidiaPC',
-  'get_nvidia_gpus',
-  'is_nvidia_available',
-  'is_dgx_spark',
-  'get_cuda_version',
   'GPUInfo',
+  'NvidiaPC',
+  'get_cuda_version',
+  'get_nvidia_gpus',
+  'is_dgx_spark',
+  'is_nvidia_available',
 ]

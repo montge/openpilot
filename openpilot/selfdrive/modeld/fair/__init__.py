@@ -18,10 +18,10 @@ from openpilot.selfdrive.modeld.fair.lane_tracking import (
 )
 
 __all__ = [
-  "DepthEstimator",
   "DepthConfig",
-  "SegmentationModule",
-  "SegmentationConfig",
+  "DepthEstimator",
   "LaneTracker",
   "LaneTrackingConfig",
+  "SegmentationConfig",
+  "SegmentationModule",
 ]

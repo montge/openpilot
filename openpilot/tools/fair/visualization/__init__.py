@@ -17,11 +17,11 @@ from openpilot.tools.fair.visualization.depth import (
 )
 
 __all__ = [
-  "visualize_features",
-  "visualize_attention",
-  "visualize_pca_features",
-  "create_feature_grid",
-  "visualize_depth",
-  "depth_to_colormap",
   "create_depth_overlay",
+  "create_feature_grid",
+  "depth_to_colormap",
+  "visualize_attention",
+  "visualize_depth",
+  "visualize_features",
+  "visualize_pca_features",
 ]
