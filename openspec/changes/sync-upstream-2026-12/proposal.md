@@ -5,6 +5,11 @@ Upstream released openpilot 1.0 on 2026-12-15. The fork was 468 commits behind u
 
 The `v1.0` tag itself points at the stripped release-branch build, which shares no history with master and cannot be merged; `5df3948e` is the master commit that build was cut from (same version, same submodule pins).
 
+## Relationship to PR #64
+PR #64 (sync to v0.11.2, October 2026) was never merged. 1.0 contains everything in 0.11.2, so this change
+supersedes it and #64 should be closed unmerged. Its one fork-side fix that this merge did not independently
+reproduce, the process replay ref pin, is carried over here (re-pinned to the 1.0 commit).
+
 ## What Changes
 
 - Merge upstream `5df3948e` (6 content conflicts, 609 files changed upstream):

@@ -10,6 +10,9 @@
 - [x] 2.3 Lint: ruff, check_shell, ty all green; ty allowances scoped to optional deps and the fork tooling override
 - [x] 2.4 Fix dgx precision auto-selection, shadow visualize CLI, dgx metadata reader
 - [x] 2.5 Update CLAUDE.md and the dgx/shadow docs for 1.0
+- [x] 2.6 Pin process replay refs: `ref_commit` = `5df3948e` (80 ref logs confirmed present on
+      `commaai/ci-artifacts@process-replay`). Carried over from PR #64, where the unpinned default compared
+      the fork against upstream's latest master and reported false plannerd diffs.
 
 ## 3. Validation
 - [x] 3.1 `scons` builds everything except the two modeld pickles (LFS-blocked here)
@@ -22,8 +25,10 @@
 
 ## 4. Follow-ups
 - [ ] 4.1 Verify dgx precision selection and `make_metadata_dict` on the DGX box against real 1.0 models
-- [ ] 4.2 `tools/shadow/tests/test_visualize.py::test_plot_correlation_scatter` fails only under xdist: a `ResourceWarning`
-      for an unclosed temp file leaks from another test on the same worker and `-Werror` promotes it. Passes alone. Find the leaker.
+- [x] 4.2 `tools/shadow/tests/test_visualize.py` fails one test per parallel run here. Already root-caused in the
+      unmerged v0.11.2 sync (PR #64): upstream's `test_logreader.py::test_direct_parsing` leaks a temp file handle
+      when its download fails, and `-Werror` promotes the `ResourceWarning` in whichever test triggers GC.
+      Network-blocked sandboxes only; cannot occur on CI.
 - [ ] 4.3 `openpilot/tools/shadow/setup/ubuntu-setup.sh` still installs stock git-lfs; harmless, but the device setup should move to `./lfs.py`
 - [ ] 4.4 `controls/tests/test_longitudinal_planner.py` FCW tests are tautological (pre-existing); with 6.6 from the September sync, consolidate the two planner suites
 - [ ] 4.5 September follow-ups 6.1-6.5 remain open (np.random migration, ty override cleanup, dependency budget, MISRA baseline, SonarCloud token)
