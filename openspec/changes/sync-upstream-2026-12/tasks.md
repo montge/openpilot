@@ -21,6 +21,10 @@
       (test_locationd_scenarios 8, test_logreader 4, test_caching, test_agnos_updater, dgx test_dataloader),
       `test_raylib_ui` (LFS-pointer fonts segfault raylib), and one parallel-only flake (4.2)
 - [ ] 3.4 CI green on the sync PR, in particular process replay and the three workflows changed in 2.1
+      - No workflow ran on PR #66 for its first two pushes: GitHub Actions had been disabled on the repository
+        since about 2026-11-06 (last scheduled `stale` run; Dependabot PR #65 of 2026-11-09 got no workflow checks
+        either). Re-enabled by the owner on 2026-12-20. Workflows here only trigger on `opened` / `synchronize` /
+        `reopened`, so an already-open PR needs a new push to start them.
 - [ ] 3.5 Merge to develop (the user's call)
 
 ## 4. Follow-ups
