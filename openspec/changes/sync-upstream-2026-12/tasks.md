@@ -10,6 +10,9 @@
 - [x] 2.3 Lint: ruff, check_shell, ty all green; ty allowances scoped to optional deps and the fork tooling override
 - [x] 2.4 Fix dgx precision auto-selection, shadow visualize CLI, dgx metadata reader
 - [x] 2.5 Update CLAUDE.md and the dgx/shadow docs for 1.0
+- [x] 2.7 Guard upstream's `stale.yaml` to `commaai/openpilot`. It was the one scheduled upstream workflow with no
+      repository guard (release and repo-maintenance already no-op on the fork), and with Actions on it labels
+      PRs stale after 24/30 idle days and closes them 7 days later -- including the fork's own.
 - [x] 2.6 Pin process replay refs: `ref_commit` = `5df3948e` (80 ref logs confirmed present on
       `commaai/ci-artifacts@process-replay`). Carried over from PR #64, where the unpinned default compared
       the fork against upstream's latest master and reported false plannerd diffs.
