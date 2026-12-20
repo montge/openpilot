@@ -13,6 +13,15 @@
 - [x] 2.7 Guard upstream's `stale.yaml` to `commaai/openpilot`. It was the one scheduled upstream workflow with no
       repository guard (release and repo-maintenance already no-op on the fork), and with Actions on it labels
       PRs stale after 24/30 idle days and closes them 7 days later -- including the fork's own.
+- [x] 2.8 Port the DGX teacher/training code to the 1.0 driving model. CI's first real run failed the fork's
+      `TestSupercomboContract`: the model is now stateful with no batch dimension (`new_img`, `desire`,
+      `state_img_q` / `state_desire_q` / `state_feat_q` in, `next_state_*` out) instead of
+      `img` / `big_img` / `features_buffer` / `desire_pulse`. `teacher.run_frame_pair` runs the modeld loop for a
+      two-frame sample (older frame warms the state, newer frame is labeled); `train.student_forward` mirrors it;
+      `DummyTeacher` no longer uses the removed `ModelConstants.FEATURE_LEN`. Contract tests rewritten against the
+      real model metadata, plus engine-free tests of the two-step run. Checked end to end on CPU against the real
+      `driving_supercombo.onnx` with ONNX Runtime (finite outputs, first frame lands in the last queue slot).
+      Not run under TensorRT or on a GPU.
 - [x] 2.6 Pin process replay refs: `ref_commit` = `5df3948e` (80 ref logs confirmed present on
       `commaai/ci-artifacts@process-replay`). Carried over from PR #64, where the unpinned default compared
       the fork against upstream's latest master and reported false plannerd diffs.
@@ -31,7 +40,8 @@
 - [ ] 3.5 Merge to develop (the user's call)
 
 ## 4. Follow-ups
-- [ ] 4.1 Verify dgx precision selection and `make_metadata_dict` on the DGX box against real 1.0 models
+- [ ] 4.1 On the DGX box: verify precision selection, and that the TensorRT engine builds and runs the stateful
+      1.0 model through `TeacherModel.generate_labels` (uint8 state bindings, two calls per sample); re-measure FPS
 - [x] 4.2 `tools/shadow/tests/test_visualize.py` fails one test per parallel run here. Already root-caused in the
       unmerged v0.11.2 sync (PR #64): upstream's `test_logreader.py::test_direct_parsing` leaks a temp file handle
       when its download fails, and `-Werror` promotes the `ResourceWarning` in whichever test triggers GC.

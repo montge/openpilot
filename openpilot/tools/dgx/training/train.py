@@ -24,6 +24,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.tools.dgx.model_runner import make_metadata_dict
 from openpilot.tools.dgx.training.dora import apply_dora_to_model, count_parameters, get_dora_parameters
 from openpilot.tools.dgx.training.losses import CombinedTrainingLoss
+from openpilot.tools.dgx.training.teacher import FRAME_CHANNELS, state_pairs
 
 
 def load_student_model(onnx_path: str, device: torch.device) -> nn.Module:
@@ -136,11 +137,13 @@ class DummyTeacher:
     self.input_shapes = metadata["input_shapes"]
     self.output_slices = metadata["output_slices"]
     self.output_len = next(iter(metadata["output_shapes"].values()))[-1]
+    hidden = self.output_slices["hidden_state"]
+    self.feature_len = hidden.stop - hidden.start
 
   def generate_labels(self, img, big_img, desire, traffic_convention, **kwargs) -> dict[str, np.ndarray]:
     b = img.shape[0]
     return {
-      "features": np.zeros((b, ModelConstants.FEATURE_LEN), dtype=np.float32),
+      "features": np.zeros((b, self.feature_len), dtype=np.float32),
       "raw_outputs": np.zeros((b, self.output_len), dtype=np.float32),
       "path_mean": np.zeros((b, 1, ModelConstants.IDX_N, 3), dtype=np.float32),
       "path_std": np.ones((b, 1, ModelConstants.IDX_N, 3), dtype=np.float32),
@@ -155,34 +158,48 @@ def student_forward(
   desire: torch.Tensor,
   traffic_convention: torch.Tensor,
   input_shapes: dict[str, tuple[int, ...]],
+  output_shapes: dict[str, tuple[int, ...]],
   device: torch.device,
 ) -> torch.Tensor:
-  """Run the supercombo student and return flat (batch, N) outputs.
+  """Run the stateful supercombo student and return flat (batch, N) outputs.
 
-  The ONNX graph has fixed batch-1 shapes, so samples run one at a time.
-  Inputs are passed positionally in graph-input order; desire goes into the
-  last desire_pulse step (as modeld does), recurrent/action inputs are zero.
+  Torch counterpart of teacher.run_frame_pair: the 1.0 graph has no batch
+  dimension and carries its history in state_* inputs, so each sample runs on
+  its own from a cold state -- older frame first, returned state threaded back
+  in, then the newer frame with the desire pulse. Inputs are passed
+  positionally in graph-input order; outputs are matched to names by
+  graph-output order.
   """
+  pairs = state_pairs(input_shapes, output_shapes)
+  output_names = list(output_shapes)
   outs = []
   for i in range(img.shape[0]):
-    inputs = []
-    for name, shape in input_shapes.items():
-      if name == "img":
-        t = img[i : i + 1].float()
-      elif name == "big_img":
-        t = big_img[i : i + 1].float()
-      elif name == "desire_pulse":
-        t = torch.zeros(shape, dtype=torch.float32, device=device)
-        t[0, -1, :] = desire[i].float()
-      elif name == "traffic_convention":
-        t = traffic_convention[i : i + 1].float()
-      else:  # features_buffer, action_t: cold start
-        t = torch.zeros(shape, dtype=torch.float32, device=device)
-      inputs.append(t)
-    out = student(*inputs)
-    if isinstance(out, (list, tuple)):
-      out = out[0]
-    outs.append(out.reshape(1, -1))
+    state = {name: torch.zeros(input_shapes[name], dtype=torch.float32, device=device) for name in pairs}
+    no_desire = torch.zeros(input_shapes["desire"], dtype=torch.float32, device=device)
+    step_desires = (no_desire, desire[i].float().reshape(input_shapes["desire"]))
+    roads = (img[i, :FRAME_CHANNELS], img[i, FRAME_CHANNELS:])
+    wides = (big_img[i, :FRAME_CHANNELS], big_img[i, FRAME_CHANNELS:])
+    named: dict[str, torch.Tensor] = {}
+    for road, wide, step_desire in zip(roads, wides, step_desires, strict=True):
+      inputs = []
+      for name, shape in input_shapes.items():
+        if name == "new_img":
+          t = torch.stack([road, wide]).float().reshape(shape)
+        elif name == "desire":
+          t = step_desire
+        elif name == "traffic_convention":
+          t = traffic_convention[i].float().reshape(shape)
+        elif name in state:
+          t = state[name]
+        else:  # action_t: no previous action
+          t = torch.zeros(shape, dtype=torch.float32, device=device)
+        inputs.append(t)
+      out = student(*inputs)
+      if not isinstance(out, (list, tuple)):
+        out = (out,)
+      named = dict(zip(output_names, out, strict=True))
+      state = {name: named[next_name] for name, next_name in pairs.items()}
+    outs.append(named["outputs"].reshape(1, -1))
   return torch.cat(outs, dim=0)
 
 
@@ -211,6 +228,7 @@ def train_epoch(
   device: torch.device,
   epoch: int,
   input_shapes: dict[str, tuple[int, ...]],
+  output_shapes: dict[str, tuple[int, ...]],
   output_slices: dict[str, slice],
   log_interval: int = 10,
 ) -> dict[str, float]:
@@ -228,8 +246,9 @@ def train_epoch(
     desire = batch["desire"].to(device)
     traffic = batch["traffic_convention"].to(device)
 
-    # The model wants two temporally stacked 6-channel frames (12 channels);
-    # single-frame samples are duplicated as a cold-start approximation
+    # Samples are two temporally stacked 6-channel frames (12 channels): the older
+    # one warms the model's state, the newer one is predicted on. Single-frame
+    # samples are duplicated as a cold-start approximation
     if img.shape[1] == 6:
       img = torch.cat([img, img], dim=1)
     if big_img.shape[1] == 6:
@@ -246,7 +265,7 @@ def train_epoch(
       )
 
     # Student forward pass: flat (batch, N) supercombo outputs
-    student_flat = student_forward(student, img, big_img, desire, traffic, input_shapes, device)
+    student_flat = student_forward(student, img, big_img, desire, traffic, input_shapes, output_shapes, device)
     path_mean, path_std = extract_path_distribution(student_flat, output_slices)
 
     loss_dict = criterion(
@@ -366,6 +385,7 @@ def main():
       device=device,
       epoch=epoch,
       input_shapes=metadata["input_shapes"],
+      output_shapes=metadata["output_shapes"],
       output_slices=metadata["output_slices"],
     )
 

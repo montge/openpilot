@@ -6,6 +6,7 @@ generation for knowledge distillation training.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -130,6 +131,66 @@ def parse_supercombo_outputs(raw_outputs: np.ndarray, output_slices: dict[str, s
   return Parser().parse_outputs(sliced)
 
 
+STATE_OUTPUT_PREFIX = "next_"
+FRAME_CHANNELS = 6  # one packed YUV420 frame at model resolution
+
+
+def state_pairs(input_shapes: dict[str, tuple[int, ...]], output_shapes: dict[str, tuple[int, ...]]) -> dict[str, str]:
+  """Map each recurrent input to the output that carries its next value (as modeld does)."""
+  return {name: STATE_OUTPUT_PREFIX + name for name in input_shapes if STATE_OUTPUT_PREFIX + name in output_shapes}
+
+
+def zero_state(input_shapes: dict[str, tuple[int, ...]], pairs: dict[str, str]) -> dict[str, np.ndarray]:
+  """Cold-start recurrent state. Image queues are uint8, everything else float32."""
+  return {name: np.zeros(input_shapes[name], dtype=np.uint8 if "img" in name else np.float32) for name in pairs}
+
+
+def split_frame_pair(stacked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+  """Split (12, H, W) two stacked frames into (older, newer), each (6, H, W)."""
+  if stacked.shape[0] != 2 * FRAME_CHANNELS:
+    raise ValueError(f"expected {2 * FRAME_CHANNELS} channels (two stacked frames), got {stacked.shape[0]}")
+  return stacked[:FRAME_CHANNELS], stacked[FRAME_CHANNELS:]
+
+
+def run_frame_pair(
+  model: Callable[..., dict[str, np.ndarray]],
+  input_shapes: dict[str, tuple[int, ...]],
+  output_shapes: dict[str, tuple[int, ...]],
+  img: np.ndarray,
+  big_img: np.ndarray,
+  desire: np.ndarray,
+  traffic_convention: np.ndarray,
+  action_t: np.ndarray | None = None,
+) -> np.ndarray:
+  """Run the stateful supercombo on one sample of two consecutive frames.
+
+  Since openpilot 1.0 the driving model takes a single new frame per camera
+  (`new_img`, road then wide) and carries its frame, desire and feature
+  history in `state_*` inputs that it returns as `next_state_*` outputs.
+  From a cold (zero) state this feeds the older frame first, threads the
+  returned state back in, then feeds the newer frame with the desire pulse,
+  exactly the loop modeld runs. Returns the flat `outputs` of the second step.
+  """
+  pairs = state_pairs(input_shapes, output_shapes)
+  state = zero_state(input_shapes, pairs)
+  if action_t is None:
+    action_t = np.zeros(input_shapes["action_t"], dtype=np.float32)
+  no_desire = np.zeros(input_shapes["desire"], dtype=np.float32)
+
+  out: dict[str, np.ndarray] = {}
+  steps = list(zip(split_frame_pair(img), split_frame_pair(big_img), (no_desire, desire), strict=True))
+  for road, wide, step_desire in steps:
+    out = model(
+      new_img=np.stack([road, wide]).astype(np.uint8, copy=False).reshape(input_shapes["new_img"]),
+      desire=np.asarray(step_desire, dtype=np.float32).reshape(input_shapes["desire"]),
+      traffic_convention=np.asarray(traffic_convention, dtype=np.float32).reshape(input_shapes["traffic_convention"]),
+      action_t=np.asarray(action_t, dtype=np.float32).reshape(input_shapes["action_t"]),
+      **state,
+    )
+    state = {name: out[next_name] for name, next_name in pairs.items()}
+  return out["outputs"].reshape(-1)
+
+
 class TeacherModel:
   """Combined supercombo teacher for pseudo-label generation.
 
@@ -155,6 +216,7 @@ class TeacherModel:
     self.metadata = make_metadata_dict(model_path)
     self.input_shapes: dict[str, tuple[int, ...]] = self.metadata["input_shapes"]
     self.output_slices: dict[str, slice] = self.metadata["output_slices"]
+    self.output_shapes: dict[str, tuple[int, ...]] = self.metadata["output_shapes"]
 
     print(f"Loading teacher model with TensorRT...\n  Building {model_name}...")
     self.model = TensorRTEngine(str(model_path), fp16=self.fp16, verbose=self.verbose)
@@ -166,28 +228,26 @@ class TeacherModel:
     big_img: np.ndarray,
     desire: np.ndarray,
     traffic_convention: np.ndarray,
-    features_buffer: np.ndarray | None = None,
     action_t: np.ndarray | None = None,
   ) -> dict[str, np.ndarray]:
-    """Generate pseudo-labels for a batch of frames.
+    """Generate pseudo-labels for a batch of frame pairs.
 
-    The engine is built for batch 1 (the ONNX has fixed shapes), so frames
-    are run one at a time. Without an explicit features_buffer the recurrent
-    feature history is zero (cold start) — fine for shuffled training frames,
-    but sequential streams get better labels by threading each frame's
-    returned features back in.
+    The 1.0 model has no batch dimension and is stateful, so each sample is
+    run on its own from a cold state: the older frame warms the model's frame
+    and feature queues, the newer frame produces the labels (see
+    run_frame_pair). That is two engine calls per sample. Sequential streams
+    would get better labels from a longer warm-up than two frames.
 
     Args:
-      img: (batch, 12, 128, 256) uint8 camera frames (2 stacked YUV frames)
+      img: (batch, 12, 128, 256) uint8 camera frames (2 stacked YUV frames, older first)
       big_img: (batch, 12, 128, 256) uint8 wide camera frames
-      desire: (batch, 8) desire vector, placed in the last desire_pulse step
+      desire: (batch, 8) desire vector, applied as a pulse on the newer frame
       traffic_convention: (batch, 2) traffic convention
-      features_buffer: (batch, 24, 512) prior feature history, zeros if None
       action_t: (batch, 2) previous action, zeros if None
 
     Returns:
       Dictionary with:
-        - features: (batch, 512) hidden_state features (recurrent feedback)
+        - features: (batch, 512) hidden_state features
         - raw_outputs: (batch, N) flat model output
         - path_mean: (batch, 1, 33, 3) plan position mean (single hypothesis)
         - path_std: (batch, 1, 33, 3) plan position std
@@ -195,28 +255,14 @@ class TeacherModel:
         - all parsed outputs (plan, plan_stds, lane_lines, road_edges, lead, ...)
     """
     batch_size = img.shape[0]
-    pulse_shape = self.input_shapes["desire_pulse"][1:]  # (25, 8)
-    feat_shape = self.input_shapes["features_buffer"][1:]  # (24, 512)
-
-    if features_buffer is None:
-      features_buffer = np.zeros((batch_size, *feat_shape), dtype=np.float32)
-    if action_t is None:
-      action_t = np.zeros((batch_size, self.input_shapes["action_t"][-1]), dtype=np.float32)
-
-    raw = []
-    for i in range(batch_size):
-      desire_pulse = np.zeros((1, *pulse_shape), dtype=np.float32)
-      desire_pulse[0, -1, :] = desire[i]
-
-      out = self.model(
-        img=img[i : i + 1],
-        big_img=big_img[i : i + 1],
-        desire_pulse=desire_pulse,
-        traffic_convention=traffic_convention[i : i + 1],
-        features_buffer=features_buffer[i : i + 1],
-        action_t=action_t[i : i + 1],
-      )
-      raw.append(out.get("outputs", next(iter(out.values()))).reshape(1, -1))
+    raw = [
+      run_frame_pair(
+        self.model, self.input_shapes, self.output_shapes,
+        img[i], big_img[i], desire[i], traffic_convention[i],
+        None if action_t is None else action_t[i],
+      ).reshape(1, -1)
+      for i in range(batch_size)
+    ]
 
     raw_outputs = np.concatenate(raw, axis=0).astype(np.float32)
     parsed = parse_supercombo_outputs(raw_outputs, self.output_slices)

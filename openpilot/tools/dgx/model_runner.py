@@ -390,14 +390,15 @@ class ModelRunner:
           self.input_shapes = metadata.get("input_shapes", {})
 
     if not self.input_shapes:
-      # Fallback: supercombo input spec
+      # Fallback: openpilot 1.0 supercombo input spec (stateful, no batch dimension)
       self.input_shapes = {
-        "img": (1, 12, 128, 256),
-        "big_img": (1, 12, 128, 256),
-        "desire_pulse": (1, 25, 8),
+        "new_img": (2, 6, 128, 256),
+        "desire": (8,),
         "traffic_convention": (1, 2),
-        "features_buffer": (1, 24, 512),
         "action_t": (1, 2),
+        "state_img_q": (2, 5, 6, 128, 256),
+        "state_desire_q": (132, 1, 8),
+        "state_feat_q": (128, 1, 512),
       }
 
     def dummy(name: str, shape: tuple[int, ...]) -> np.ndarray:

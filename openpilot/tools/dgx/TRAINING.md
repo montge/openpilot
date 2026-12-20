@@ -72,20 +72,32 @@ from openpilot.tools.dgx.model_runner import make_metadata_dict
 metadata = make_metadata_dict("driving_supercombo.onnx")
 output_slices = metadata["output_slices"]
 
-# For each frame: one forward pass with the 6 supercombo inputs
-outputs = teacher(
-    img=img,                          # (1, 12, 128, 256) uint8, road camera
-    big_img=big_img,                  # (1, 12, 128, 256) uint8, wide camera
-    features_buffer=features_buffer,  # (1, 24, 512) float, rolling recurrent state
-    desire_pulse=desire_pulse,        # (1, 25, 8) float
-    traffic_convention=traffic,       # (1, 2) float
-    action_t=action_t,                # (1, 2) float
-)  # -> single flat output vector (1, 2576)
+# openpilot 1.0: the model is stateful and has no batch dimension. It takes ONE
+# new frame per camera and carries its history in state_* inputs, which it
+# returns as next_state_* outputs. Feed those straight back in, as modeld does.
+state = {name: np.zeros(metadata["input_shapes"][name], dtype=np.uint8 if "img" in name else np.float32)
+         for name in ("state_img_q", "state_desire_q", "state_feat_q")}
 
-# Roll the recurrent state: this frame's hidden_state (512) feeds the next frame
-hidden = outputs[:, output_slices["hidden_state"]]
-features_buffer = np.concatenate([features_buffer[:, 1:], hidden[:, None]], axis=1)
+for new_img, desire in stream:
+    out = teacher(
+        new_img=new_img,             # (2, 6, 128, 256) uint8: [road, wide], one packed YUV frame each
+        desire=desire,               # (8,) float, a one-frame pulse on the rising edge
+        traffic_convention=traffic,  # (1, 2) float
+        action_t=action_t,           # (1, 2) float
+        **state,                     # img queue (2, 5, 6, 128, 256), desire queue (132, 1, 8), feature queue (128, 1, 512)
+    )
+    state = {name: out["next_" + name] for name in state}
+    outputs = out["outputs"]         # single flat output vector (1, 2580)
 ```
+
+`TeacherModel.generate_labels` wraps this for shuffled training samples of two
+stacked frames: from a zero state it feeds the older frame, threads the state
+back, then labels the newer frame (`teacher.run_frame_pair`). That is two engine
+calls per sample; expect roughly half the per-frame FPS figure above.
+
+> The training-loop and export sketches further down still show the pre-1.0
+> interface (`img` / `big_img` / `features_buffer` / `desire_pulse`). The code in
+> `training/teacher.py` and `training/train.py` is the reference for 1.0.
 
 **Outputs (pseudo-labels)**: the flat `outputs` vector is decomposed with
 `output_slices` (meta, desire_pred, pose, wide_from_device_euler, road_transform,

@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from openpilot.tools.dgx.training.teacher import FRAME_CHANNELS, run_frame_pair, state_pairs
+
 
 # Skip entire module if no NVIDIA GPU
 def pytest_configure(config):
@@ -249,7 +251,9 @@ class TestSupercomboContract:
 
   MODEL_PATH = Path("openpilot/selfdrive/modeld/models/driving_supercombo.onnx")
 
-  EXPECTED_INPUTS = {"img", "big_img", "desire_pulse", "traffic_convention", "features_buffer", "action_t"}
+  # openpilot 1.0: one new frame per camera plus recurrent state queues the model hands back
+  EXPECTED_INPUTS = {"new_img", "desire", "traffic_convention", "action_t", "state_img_q", "state_desire_q", "state_feat_q"}
+  EXPECTED_STATE = {"state_img_q", "state_desire_q", "state_feat_q"}
   EXPECTED_SLICES = {
     "plan", "lane_lines", "lane_lines_prob", "road_edges", "lead", "lead_prob",
     "meta", "desire_state", "desire_pred", "pose", "wide_from_device_euler",
@@ -269,26 +273,35 @@ class TestSupercomboContract:
 
   @pytest.fixture
   def output_len(self, metadata: dict) -> int:
-    return next(iter(metadata["output_shapes"].values()))[-1]
+    return metadata["output_shapes"]["outputs"][-1]
 
   def test_embedded_metadata_inputs(self, metadata: dict):
     from openpilot.selfdrive.modeld.constants import ModelConstants
 
     input_shapes = metadata["input_shapes"]
     assert set(input_shapes) == self.EXPECTED_INPUTS
-    assert input_shapes["img"] == input_shapes["big_img"]
-    assert input_shapes["img"][0] == 1 and input_shapes["img"][1] == 6 * ModelConstants.N_FRAMES
-    assert input_shapes["features_buffer"][-1] == ModelConstants.FEATURE_LEN
-    assert input_shapes["desire_pulse"][-1] == ModelConstants.DESIRE_LEN
-    assert input_shapes["traffic_convention"] == (1, ModelConstants.TRAFFIC_CONVENTION_LEN)
+    # two cameras (road, wide), one packed YUV frame each, no batch dimension
+    assert input_shapes["new_img"] == (2, FRAME_CHANNELS, 128, 256)
+    assert input_shapes["state_img_q"][0] == 2 and input_shapes["state_img_q"][2:] == input_shapes["new_img"][1:]
+    assert input_shapes["desire"] == (ModelConstants.DESIRE_LEN,)
+    assert input_shapes["state_desire_q"][-1] == ModelConstants.DESIRE_LEN
+    assert input_shapes["traffic_convention"] == (1, 2)  # modeld.warmup feeds 2; upstream dropped the constant
+
+  def test_recurrent_state_round_trips(self, metadata: dict):
+    """Every state input has a next_* output of the same shape, and nothing else is recurrent."""
+    input_shapes, output_shapes = metadata["input_shapes"], metadata["output_shapes"]
+    pairs = state_pairs(input_shapes, output_shapes)
+    assert set(pairs) == self.EXPECTED_STATE
+    for name, next_name in pairs.items():
+      assert output_shapes[next_name] == input_shapes[name]
+    assert set(output_shapes) == {"outputs", *pairs.values()}
+    # the feature queue holds hidden_state vectors
+    hidden = metadata["output_slices"]["hidden_state"]
+    assert input_shapes["state_feat_q"][-1] == hidden.stop - hidden.start
 
   def test_output_slices_cover_output(self, metadata: dict, output_len: int):
-    from openpilot.selfdrive.modeld.constants import ModelConstants
-
     slices = metadata["output_slices"]
     assert self.EXPECTED_SLICES <= set(slices)
-    hidden = slices["hidden_state"]
-    assert hidden.stop - hidden.start == ModelConstants.FEATURE_LEN
     for name, sl in slices.items():
       lo, hi, _ = sl.indices(output_len)
       assert 0 <= lo <= hi <= output_len, f"slice {name}={sl} outside output of len {output_len}"
@@ -449,3 +462,101 @@ class TestAlgorithmHarnessGPU:
 
     assert result.total_time_s == 1.0
     assert result.num_workers == 4
+
+
+# Shapes of the openpilot 1.0 driving_supercombo.onnx (asserted against the real
+# model by TestSupercomboContract when LFS files are present).
+V1_INPUT_SHAPES = {
+  "new_img": (2, 6, 128, 256),
+  "desire": (8,),
+  "traffic_convention": (1, 2),
+  "action_t": (1, 2),
+  "state_img_q": (2, 5, 6, 128, 256),
+  "state_desire_q": (132, 1, 8),
+  "state_feat_q": (128, 1, 512),
+}
+V1_OUTPUT_SHAPES = {
+  "outputs": (1, 2580),
+  "next_state_img_q": (2, 5, 6, 128, 256),
+  "next_state_desire_q": (132, 1, 8),
+  "next_state_feat_q": (128, 1, 512),
+}
+
+
+class RecordingModel:
+  """Stands in for the TensorRT engine: records calls and returns marked state."""
+
+  def __init__(self):
+    self.calls: list[dict[str, np.ndarray]] = []
+
+  def __call__(self, **inputs: np.ndarray) -> dict[str, np.ndarray]:
+    self.calls.append({k: np.array(v) for k, v in inputs.items()})
+    step = len(self.calls)
+    out = {"outputs": np.full(V1_OUTPUT_SHAPES["outputs"], step, dtype=np.float32)}
+    for name in ("state_img_q", "state_desire_q", "state_feat_q"):
+      dtype = np.uint8 if "img" in name else np.float32
+      out["next_" + name] = np.full(V1_INPUT_SHAPES[name], step, dtype=dtype)
+    return out
+
+
+class TestRunFramePair:
+  """The teacher's two-step run of the stateful model, without a GPU."""
+
+  def run(self, **kwargs):
+    rng = np.random.default_rng(0)
+    self.img = rng.integers(0, 255, (12, 128, 256), dtype=np.uint8)
+    self.big_img = rng.integers(0, 255, (12, 128, 256), dtype=np.uint8)
+    self.desire = np.array([0, 0, 0, 1, 0, 0, 0, 0], dtype=np.float32)
+    self.traffic = np.array([1, 0], dtype=np.float32)
+    model = RecordingModel()
+    out = run_frame_pair(model, V1_INPUT_SHAPES, V1_OUTPUT_SHAPES, self.img, self.big_img, self.desire, self.traffic, **kwargs)
+    return model, out
+
+  def test_feeds_every_graph_input_with_its_shape(self):
+    model, _ = self.run()
+    assert len(model.calls) == 2
+    for call in model.calls:
+      assert set(call) == set(V1_INPUT_SHAPES)
+      for name, shape in V1_INPUT_SHAPES.items():
+        assert call[name].shape == shape, name
+      assert call["new_img"].dtype == np.uint8 and call["state_img_q"].dtype == np.uint8
+
+  def test_older_frame_first_road_then_wide(self):
+    model, _ = self.run()
+    first, second = model.calls
+    np.testing.assert_array_equal(first["new_img"][0], self.img[:6])
+    np.testing.assert_array_equal(first["new_img"][1], self.big_img[:6])
+    np.testing.assert_array_equal(second["new_img"][0], self.img[6:])
+    np.testing.assert_array_equal(second["new_img"][1], self.big_img[6:])
+
+  def test_cold_start_then_state_fed_back(self):
+    model, _ = self.run()
+    first, second = model.calls
+    for name in ("state_img_q", "state_desire_q", "state_feat_q"):
+      assert not first[name].any(), name
+      assert (second[name] == 1).all(), name  # what step 1 returned as next_<name>
+
+  def test_desire_pulse_only_on_label_step(self):
+    model, _ = self.run()
+    first, second = model.calls
+    assert not first["desire"].any()
+    np.testing.assert_array_equal(second["desire"], self.desire)
+    for call in model.calls:
+      np.testing.assert_array_equal(call["traffic_convention"], self.traffic.reshape(1, 2))
+      assert not call["action_t"].any()
+
+  def test_returns_second_step_outputs_flat(self):
+    _, out = self.run()
+    assert out.shape == (2580,) and (out == 2).all()
+
+  def test_action_passed_through(self):
+    action = np.array([0.5, -0.25], dtype=np.float32)
+    model, _ = self.run(action_t=action)
+    for call in model.calls:
+      np.testing.assert_array_equal(call["action_t"], action.reshape(1, 2))
+
+  def test_rejects_single_frame(self):
+    with pytest.raises(ValueError, match="two stacked frames"):
+      run_frame_pair(RecordingModel(), V1_INPUT_SHAPES, V1_OUTPUT_SHAPES,
+                     np.zeros((6, 128, 256), np.uint8), np.zeros((6, 128, 256), np.uint8),
+                     np.zeros(8, np.float32), np.zeros(2, np.float32))
