@@ -33,10 +33,10 @@ python -c "
 from openpilot.common.hardware.nvidia.gpu import get_best_gpu, get_recommended_precision
 gpu = get_best_gpu()
 print(f'Recommended precision: {get_recommended_precision(gpu)}')
-print(f'Supports FP16: {gpu.supports_fp16}')
-print(f'Supports BF16: {gpu.supports_bf16}')
-print(f'Supports FP8: {gpu.supports_fp8}')
-print(f'Supports NVFP4: {gpu.supports_nvfp4}')
+print(f'Supports FP16: {gpu.supports_fp16()}')
+print(f'Supports BF16: {gpu.supports_bf16()}')
+print(f'Supports FP8: {gpu.supports_fp8()}')
+print(f'Supports NVFP4: {gpu.supports_nvfp4()}')
 "
 ```
 - [ ] FP16 supported (compute 7.0+)
@@ -97,10 +97,8 @@ for m in models:
 - [ ] All models load successfully
 - [ ] No ONNX parsing errors
 - [ ] Embedded supercombo metadata (input_shapes, output_slices) is readable via
-      `openpilot.selfdrive.modeld.get_model_metadata.make_metadata_dict(model_path)`
+      `openpilot.tools.dgx.model_runner.make_metadata_dict(model_path)`
 
-Note: `big_driving_supercombo.onnx` (~1.75GB) is only used with comma's USB AMD GPU
-and is not part of this checklist.
 
 ## 3. GPU Monitoring
 

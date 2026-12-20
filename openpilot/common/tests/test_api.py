@@ -299,7 +299,7 @@ class TestGetKeyPair:
         with open(os.path.join(comma_dir, f"{key_type}.pub"), 'w') as f:
           f.write(f"public_{key_type}")
 
-      alg, private, public = get_key_pair()
+      alg, _private, _public = get_key_pair()
 
       assert alg == "RS256"
 

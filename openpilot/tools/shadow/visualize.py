@@ -661,18 +661,18 @@ Examples:
   check_matplotlib()
 
   # Load and align logs
-  from openpilot.tools.shadow.align import align_logs
+  from openpilot.tools.shadow.align import LogAligner
   from openpilot.tools.shadow.comparison_logger import ComparisonLogger
   from openpilot.tools.shadow.metrics import compute_all_metrics
 
   print(f"Loading shadow log: {args.shadow}")
-  shadow_frames = ComparisonLogger.load_log(args.shadow)
+  shadow_frames = ComparisonLogger.load_segment(args.shadow)
 
   print(f"Loading production log: {args.production}")
-  prod_frames = ComparisonLogger.load_log(args.production)
+  prod_frames = ComparisonLogger.load_segment(args.production)
 
   print("Aligning logs...")
-  result = align_logs(shadow_frames, prod_frames)
+  result = LogAligner().auto_align(shadow_frames, prod_frames)
   report = compute_all_metrics(result)
 
   print(f"Aligned {len(result.pairs)} frame pairs")

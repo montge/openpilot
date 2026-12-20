@@ -23,6 +23,47 @@ from typing import Any
 import numpy as np
 
 
+def make_metadata_dict(model_path: str | Path) -> dict[str, Any]:
+  """Read the model I/O spec embedded in a driving model's ONNX metadata_props.
+
+  fork: upstream 1.0 removed selfdrive/modeld/get_model_metadata.py -- modeld now reads this
+  from the compiled tinygrad pkl. The DGX tooling works on the ONNX directly (TensorRT,
+  PyTorch fine-tuning), so the header-only parse lives here. Like tinygrad's own
+  compile_onnx.py, it reads the declarations without parsing graph nodes or weights.
+  """
+  import codecs
+  from tinygrad.nn.onnx import OnnxPBParser
+
+  def shape_of(value_info: dict[str, Any]) -> tuple[int, ...]:
+    parsed_type = value_info["parsed_type"]
+    return tuple(int(dim) if isinstance(dim, int) else 0 for dim in parsed_type.shape) if parsed_type is not None else ()
+
+  parser = OnnxPBParser(model_path, load_external_data=False)
+  props: dict[str, str] = {}
+  shapes: dict[int, dict[str, tuple[int, ...]]] = {11: {}, 12: {}}  # GraphProto.input, GraphProto.output
+  for fid, wire_type in parser._parse_message(parser.reader.len):
+    if fid == 14:  # ModelProto.metadata_props
+      entry = parser._parse_StringStringEntryProto()
+      props[entry["key"]] = entry["value"]
+    elif fid == 7:  # ModelProto.graph
+      for graph_fid, graph_wire_type in parser._parse_message(parser._decode_end_pos()):
+        if graph_fid in shapes:
+          value_info = parser._parse_ValueInfoProto()
+          shapes[graph_fid][value_info["name"]] = shape_of(value_info)
+        else:
+          parser.reader.skip_field(graph_wire_type)
+    else:
+      parser.reader.skip_field(wire_type)
+
+  assert "output_slices" in props, 'output_slices not found in metadata'
+  return {
+    'model_checkpoint': props.get('model_checkpoint'),
+    'output_slices': pickle.loads(codecs.decode(props['output_slices'].encode(), "base64")),
+    'input_shapes': shapes[11],
+    'output_shapes': shapes[12],
+  }
+
+
 class Precision(Enum):
   """Model precision modes."""
 
@@ -337,8 +378,6 @@ class ModelRunner:
     # pkl for them anymore); dmonitoring still ships a *_metadata.pkl
     if self.model_path.suffix == ".onnx":
       try:
-        from openpilot.selfdrive.modeld.get_model_metadata import make_metadata_dict
-
         self.input_shapes = make_metadata_dict(self.model_path)["input_shapes"]
       except Exception:  # no embedded metadata / unparsable — fall through
         pass
@@ -351,14 +390,15 @@ class ModelRunner:
           self.input_shapes = metadata.get("input_shapes", {})
 
     if not self.input_shapes:
-      # Fallback: supercombo input spec
+      # Fallback: openpilot 1.0 supercombo input spec (stateful, no batch dimension)
       self.input_shapes = {
-        "img": (1, 12, 128, 256),
-        "big_img": (1, 12, 128, 256),
-        "desire_pulse": (1, 25, 8),
+        "new_img": (2, 6, 128, 256),
+        "desire": (8,),
         "traffic_convention": (1, 2),
-        "features_buffer": (1, 24, 512),
         "action_t": (1, 2),
+        "state_img_q": (2, 5, 6, 128, 256),
+        "state_desire_q": (132, 1, 8),
+        "state_feat_q": (128, 1, 512),
       }
 
     def dummy(name: str, shape: tuple[int, ...]) -> np.ndarray:
@@ -455,13 +495,13 @@ def get_recommended_precision(backend: Backend) -> Precision:
 
       gpu = get_best_gpu()
       if gpu:
-        if gpu.supports_nvfp4:  # type: ignore[truthy-function]
+        if gpu.supports_nvfp4():
           return Precision.FP4
-        if gpu.supports_fp8:  # type: ignore[truthy-function]
+        if gpu.supports_fp8():
           return Precision.FP8
-        if gpu.supports_bf16:  # type: ignore[truthy-function]
+        if gpu.supports_bf16():
           return Precision.BF16
-        if gpu.supports_fp16:  # type: ignore[truthy-function]
+        if gpu.supports_fp16():
           return Precision.FP16
     except ImportError:
       pass

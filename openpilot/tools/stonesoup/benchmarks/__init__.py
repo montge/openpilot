@@ -16,6 +16,6 @@ __all__ = [
   "create_cut_out_scenario",
   "create_highway_scenario",
   "create_multi_vehicle_scenario",
-  "create_occlusion_scenario",
   "create_noisy_scenario",
+  "create_occlusion_scenario",
 ]

@@ -154,7 +154,7 @@ class ResultReceiver:
           print(f"Invalid message format: {len(parts)} parts")
           continue
 
-        topic, frame_id_bytes, result_bytes = parts
+        _topic, frame_id_bytes, result_bytes = parts
         frame_id = struct.unpack("Q", frame_id_bytes)[0]
 
         # Calculate latency (approximate - based on local time)
@@ -212,7 +212,7 @@ def test_receiver(server_url: str, timeout: int = 10):
   try:
     parts = socket.recv_multipart()
     if len(parts) == 3:
-      topic, frame_id_bytes, result_bytes = parts
+      _topic, frame_id_bytes, result_bytes = parts
       frame_id = struct.unpack("Q", frame_id_bytes)[0]
       print("\nReceived result:")
       print(f"  Frame ID: {frame_id}")

@@ -17,11 +17,11 @@ from openpilot.tools.fair.distillation.trainer import (
 )
 
 __all__ = [
-  "DistillationLoss",
-  "FeatureDistillationLoss",
   "AttentionDistillationLoss",
+  "DistillationConfig",
+  "DistillationLoss",
+  "DistillationTrainer",
+  "FeatureDistillationLoss",
   "ResponseDistillationLoss",
   "TaskDistillationLoss",
-  "DistillationConfig",
-  "DistillationTrainer",
 ]

@@ -60,7 +60,7 @@ class TestCalibrationd(OpenpilotTestCase):
 
   def test_calibration_basics(self):
     c = Calibrator(param_put=False)
-    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * INPUTS_WANTED)
+    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_WANTED + 1))
     assert c.valid_blocks == INPUTS_WANTED
     np.testing.assert_allclose(c.rpy, np.zeros(3))
     np.testing.assert_allclose(c.height, HEIGHT_INIT)
@@ -95,7 +95,7 @@ class TestCalibrationd(OpenpilotTestCase):
 
   def test_calibration_auto_reset(self):
     c = Calibrator(param_put=False)
-    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * INPUTS_NEEDED)
+    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_NEEDED + 1))
     assert c.valid_blocks == INPUTS_NEEDED
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, 0.0], atol=1e-3)
     process_messages(c, [0.0, MAX_ALLOWED_PITCH_SPREAD * 0.9, MAX_ALLOWED_YAW_SPREAD * 0.9], BLOCK_SIZE + 10)
@@ -103,20 +103,20 @@ class TestCalibrationd(OpenpilotTestCase):
     assert c.cal_status == log.ExtrinsicsCalibration.Status.calibrated
 
     c = Calibrator(param_put=False)
-    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * INPUTS_NEEDED)
+    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_NEEDED + 1))
     assert c.valid_blocks == INPUTS_NEEDED
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, 0.0])
     process_messages(c, [0.0, MAX_ALLOWED_PITCH_SPREAD * 1.1, 0.0], BLOCK_SIZE + 10)
-    assert c.valid_blocks == 1
+    assert c.valid_blocks == 0
     assert c.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
     np.testing.assert_allclose(c.rpy, [0.0, MAX_ALLOWED_PITCH_SPREAD * 1.1, 0.0], atol=1e-2)
 
     c = Calibrator(param_put=False)
-    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * INPUTS_NEEDED)
+    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * (INPUTS_NEEDED + 1))
     assert c.valid_blocks == INPUTS_NEEDED
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, 0.0])
     process_messages(c, [0.0, 0.0, MAX_ALLOWED_YAW_SPREAD * 1.1], BLOCK_SIZE + 10)
-    assert c.valid_blocks == 1
+    assert c.valid_blocks == 0
     assert c.cal_status == log.ExtrinsicsCalibration.Status.recalibrating
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, MAX_ALLOWED_YAW_SPREAD * 1.1], atol=1e-2)
 
@@ -312,7 +312,10 @@ class TestCalibratorMethods:
   def test_calibrator_update_status_calibrated(self):
     """Test update_status with valid calibration."""
     c = Calibrator(param_put=False)
+    # 1.0: the first block only seeds the warp and is not counted as a valid block
     process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE * INPUTS_NEEDED)
+    assert c.cal_status == log.ExtrinsicsCalibration.Status.uncalibrated
+    process_messages(c, [0.0, 0.0, 0.0], BLOCK_SIZE)
     assert c.cal_status == log.ExtrinsicsCalibration.Status.calibrated
 
 

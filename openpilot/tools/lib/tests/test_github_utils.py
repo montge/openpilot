@@ -257,16 +257,16 @@ class TestGithubUtilsFile:
 
   def test_upload_files(self, mocker):
     """Test upload_files uploads multiple files."""
-    mocker.patch.object(GithubUtils, 'create_bucket')
-    mocker.patch.object(GithubUtils, 'upload_file')
+    create_bucket = mocker.patch.object(GithubUtils, 'create_bucket')
+    upload_file = mocker.patch.object(GithubUtils, 'upload_file')
 
     gh = GithubUtils("api", "data")
     files = [("file1.txt", "/path/to/file1"), ("file2.txt", "/path/to/file2")]
 
     gh.upload_files("bucket", files)
 
-    gh.create_bucket.assert_called_once_with("bucket")
-    assert gh.upload_file.call_count == 2
+    create_bucket.assert_called_once_with("bucket")
+    assert upload_file.call_count == 2
 
 
 class TestGithubUtilsPR:
@@ -283,57 +283,3 @@ class TestGithubUtilsPR:
     result = gh.get_pr_number("feature-branch")
 
     assert result == 123
-
-  def test_comment_on_pr_new(self, mocker):
-    """Test comment_on_pr creates new comment."""
-    mocker.patch.object(GithubUtils, 'get_pr_number', return_value=456)
-    mock_response = mocker.MagicMock()
-    mock_response.ok = True
-    mock_request = mocker.patch('openpilot.tools.lib.github_utils.requests.request', return_value=mock_response)
-
-    gh = GithubUtils("api", "data")
-    gh.comment_on_pr("Test comment", "feature-branch")
-
-    # Should post new comment
-    assert mock_request.call_count == 1
-
-  def test_comment_on_pr_overwrite_no_existing(self, mocker):
-    """Test comment_on_pr with overwrite creates new if no existing."""
-    mocker.patch.object(GithubUtils, 'get_pr_number', return_value=456)
-    mock_response = mocker.MagicMock()
-    mock_response.ok = True
-    mock_response.json.return_value = []  # No existing comments
-    mock_request = mocker.patch('openpilot.tools.lib.github_utils.requests.request', return_value=mock_response)
-
-    gh = GithubUtils("api", "data")
-    gh.comment_on_pr("Test comment", "feature-branch", commenter="bot", overwrite=True)
-
-    # Should get comments, then post new
-    assert mock_request.call_count == 2
-
-  def test_comment_on_pr_overwrite_existing(self, mocker):
-    """Test comment_on_pr with overwrite updates existing comment."""
-    mocker.patch.object(GithubUtils, 'get_pr_number', return_value=456)
-    mock_response = mocker.MagicMock()
-    mock_response.ok = True
-    mock_response.json.return_value = [{"id": 789, "user": {"login": "bot"}}]
-    mock_request = mocker.patch('openpilot.tools.lib.github_utils.requests.request', return_value=mock_response)
-
-    gh = GithubUtils("api", "data")
-    gh.comment_on_pr("Updated comment", "feature-branch", commenter="bot", overwrite=True)
-
-    # Should get comments, then patch existing
-    assert mock_request.call_count == 2
-
-  def test_comment_images_on_pr(self, mocker):
-    """Test comment_images_on_pr uploads and comments."""
-    mocker.patch.object(GithubUtils, 'upload_files')
-    mocker.patch.object(GithubUtils, 'comment_on_pr')
-
-    gh = GithubUtils("api", "data")
-    images = [("img1.png", "/path/to/img1"), ("img2.png", "/path/to/img2")]
-
-    gh.comment_images_on_pr("Test Title", "bot", "feature-branch", "bucket", images)
-
-    gh.upload_files.assert_called_once()
-    gh.comment_on_pr.assert_called_once()

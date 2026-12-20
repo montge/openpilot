@@ -53,7 +53,7 @@ def download_ci_segment(segment_id: str, output_dir: Path) -> Path:
     # Download the file directly
     url = lr.logreader_identifiers[0]
     print(f"Downloading {url}...")
-    resp = requests.get(url, stream=True)
+    resp = requests.get(url, stream=True, timeout=60)
     resp.raise_for_status()
 
     with open(output_path, "wb") as f:

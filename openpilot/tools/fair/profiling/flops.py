@@ -86,7 +86,7 @@ def count_parameters(model: nn.Module) -> tuple[int, int]:
 def _conv_flops(module: nn.Module, input_shape: tuple[int, ...], output_shape: tuple[int, ...]) -> int:
   """Calculate FLOPs for convolution layer."""
   # FLOPs = 2 * Cout * Hout * Wout * Cin * K * K
-  batch, c_out, h_out, w_out = output_shape
+  _batch, c_out, h_out, w_out = output_shape
   c_in = input_shape[1]
 
   k_h = module.kernel_size[0] if isinstance(module.kernel_size, tuple) else module.kernel_size

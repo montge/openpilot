@@ -3,18 +3,20 @@
 import numpy as np
 import pytest
 
-from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.interfaces import ACCEL_MAX
+from openpilot.cereal import log
+from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed, MAX_OFFSET_JERK
+from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_planner import (
   LongitudinalPlanner,
-  get_max_accel,
-  get_coast_accel,
   get_cruise_accel,
-  A_CRUISE_MAX_VALS,
   A_CRUISE_MIN,
-  A_CRUISE_MAX_BP,
-  ALLOW_THROTTLE_THRESHOLD,
-  MIN_ALLOW_THROTTLE_SPEED,
+  A_FORCE_DECEL_MIN,
+  J_CRUISE_BP,
+  J_CRUISE_VALS,
 )
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.selfdrive.car.cruise import V_CRUISE_UNSET
@@ -30,7 +32,7 @@ def create_mock_cp(mocker, steer_ratio=15.0, wheelbase=2.7, openpilot_long=True,
   return CP
 
 
-def create_mock_model_msg(mocker, valid=True, throttle_prob=1.0, desired_accel=0.0, should_stop=False):
+def create_mock_model_msg(mocker, valid=True, desired_accel=0.0, should_stop=False, yaw_rate=0.0):
   """Create a mock modelV2 message."""
   model = mocker.MagicMock()
 
@@ -39,12 +41,15 @@ def create_mock_model_msg(mocker, valid=True, throttle_prob=1.0, desired_accel=0
     model.position.x = list(np.linspace(0, 100, ModelConstants.IDX_N))
     model.velocity.x = list(np.linspace(10, 15, ModelConstants.IDX_N))
     model.acceleration.x = list(np.zeros(ModelConstants.IDX_N))
+    model.position.t = list(ModelConstants.T_IDXS)
+    model.orientationRate.z = [yaw_rate] * ModelConstants.IDX_N
   else:
     model.position.x = []
     model.velocity.x = []
     model.acceleration.x = []
+    model.position.t = []
+    model.orientationRate.z = []
 
-  model.meta.disengagePredictions.gasPressProbs = [0.0, throttle_prob]
   # Set scalar values explicitly (not MagicMock) to avoid array comparison issues
   model.action = mocker.MagicMock()
   model.action.desiredAcceleration = float(desired_accel)
@@ -57,15 +62,12 @@ def create_mock_sm(
   mocker,
   v_ego=15.0,
   v_cruise=100.0,
-  experimental_mode=False,
   long_control_off=False,
   enabled=True,
   force_decel=False,
   standstill=False,
   a_ego=0.0,
-  steering_angle=0.0,
-  angle_offset=0.0,
-  orientation_ned=None,
+  roll=0.0,
   model_msg=None,
 ):
   """Create a mock SubMaster for testing."""
@@ -77,39 +79,31 @@ def create_mock_sm(
   car_state.vCruise = v_cruise
   car_state.aEgo = a_ego
   car_state.standstill = standstill
-  car_state.steeringAngleDeg = steering_angle
 
   selfdrive_state = mocker.MagicMock()
-  selfdrive_state.experimentalMode = experimental_mode
   selfdrive_state.enabled = enabled
-  selfdrive_state.personality = 0
+  selfdrive_state.personality = log.LongitudinalPersonality.standard
 
   controls_state = mocker.MagicMock()
   controls_state.longControlState = LongCtrlState.off if long_control_off else LongCtrlState.pid
   controls_state.forceDecel = force_decel
 
-  live_params = mocker.MagicMock()
-  live_params.angleOffsetDeg = angle_offset
-
-  car_control = mocker.MagicMock()
-  if orientation_ned is not None:
-    car_control.orientationNED = orientation_ned
-  else:
-    car_control.orientationNED = [0.0, 0.0, 0.0]
+  vehicle_params = mocker.MagicMock()
+  vehicle_params.roll = roll
 
   if model_msg is None:
     model_msg = create_mock_model_msg(mocker)
 
   radar_state = mocker.MagicMock()
   radar_state.leadOne.present = False
+  radar_state.leadTwo.present = False
 
   # Create sm mock with proper __getitem__ behavior
   messages = {
     'carState': car_state,
     'selfdriveState': selfdrive_state,
     'controlsState': controls_state,
-    'vehicleParameters': live_params,
-    'carControl': car_control,
+    'vehicleParameters': vehicle_params,
     'modelV2': model_msg,
     'radarState': radar_state,
   }
@@ -122,111 +116,49 @@ def create_mock_sm(
   return sm
 
 
-class TestGetMaxAccel:
-  """Test get_max_accel function."""
+class TestGetCruiseAccel:
+  """Test get_cruise_accel.
 
-  def test_zero_speed(self):
-    """Test max accel at zero speed."""
-    result = get_max_accel(0.0)
-    assert result == pytest.approx(A_CRUISE_MAX_VALS[0])
-
-  def test_high_speed(self):
-    """Test max accel at high speed."""
-    result = get_max_accel(40.0)
-    assert result == pytest.approx(A_CRUISE_MAX_VALS[-1])
-
-  def test_interpolation(self):
-    """Test accel interpolates between breakpoints."""
-    result = get_max_accel(17.5)  # Between 10 and 25
-    # Should be between 1.2 and 0.8
-    assert result < 1.2
-    assert result > 0.8
-
-  def test_above_max_speed(self):
-    """Test accel clamps at speeds above max breakpoint."""
-    result = get_max_accel(100.0)
-    assert result == pytest.approx(A_CRUISE_MAX_VALS[-1])
-
-  def test_negative_speed(self):
-    """Test accel at negative speed (edge case)."""
-    result = get_max_accel(-5.0)
-    assert result == pytest.approx(A_CRUISE_MAX_VALS[0])
-
-
-class TestGetCoastAccel:
-  """Test get_coast_accel function."""
-
-  def test_zero_pitch(self):
-    """Test coast accel at zero pitch (flat road)."""
-    result = get_coast_accel(0.0)
-    assert result == pytest.approx(-0.3, abs=1e-5)
-
-  def test_uphill_pitch(self):
-    """Test coast accel going uphill (positive pitch)."""
-    result = get_coast_accel(0.1)  # ~5.7 degrees uphill
-    # Should be more negative (decelerating)
-    assert result < -0.3
-
-  def test_downhill_pitch(self):
-    """Test coast accel going downhill (negative pitch)."""
-    result = get_coast_accel(-0.1)  # ~5.7 degrees downhill
-    # Should be less negative (maybe even positive)
-    assert result > -0.3
-
-  def test_steep_uphill(self):
-    """Test coast accel on steep uphill."""
-    result = get_coast_accel(0.2)  # ~11.5 degrees
-    assert result < -1.0
-
-
-class TestCruiseAccelInTurns:
-  """Test the lateral-accel limiting inside get_cruise_accel.
-
-  fork: upstream removed limit_accel_in_turns and folded its a_total_max / a_y budget
-  into get_cruise_accel's non-e2e branch, so these exercise it through that entry point.
+  fork: openpilot 1.0 removed get_max_accel, get_coast_accel, the allow-throttle gate and the
+  lateral-accel budget from the cruise path. Curves are handled by CurveSpeed on the model's
+  accel instead. get_cruise_accel is now a proportional speed error clipped to
+  [a_min, ACCEL_MAX] and jerk limited around the previous targets.
   """
 
-  def _accel(self, mocker, v_ego, angle_steers, v_cruise_delta=5.0, a_cruise_prev=0.0, dt=1.0):
-    """Ask for more accel than the turn budget allows and see what comes back.
+  def test_speed_error_is_the_target(self):
+    """Test a small speed error inside every limit passes straight through."""
+    assert get_cruise_accel(20.2, 20.0, 0.2, 0.2, 1.0) == pytest.approx(0.2)
 
-    dt is deliberately large so the jerk clamp around a_cruise_prev does not bind.
-    """
-    CP = create_mock_cp(mocker)
-    return get_cruise_accel(
-      e2e=False, v_cruise=v_ego + v_cruise_delta, v_ego=v_ego, a_cruise_prev=a_cruise_prev,
-      angle_steers=angle_steers, CP=CP, dt=dt, accel_coast=0.0, allow_throttle=True,
-    )
+  def test_capped_at_accel_max(self):
+    """Test a large positive speed error is capped at ACCEL_MAX."""
+    assert get_cruise_accel(40.0, 10.0, ACCEL_MAX, ACCEL_MAX, 1.0) == pytest.approx(ACCEL_MAX)
 
-  def test_straight_limited_by_max_accel(self, mocker):
-    """Test straight driving is bounded by get_max_accel, not lateral accel."""
-    assert self._accel(mocker, 20.0, 0.0) == pytest.approx(get_max_accel(20.0), abs=1e-3)
-
-  def test_turn_limits_accel(self, mocker):
-    """Test accel is limited during turns."""
-    assert self._accel(mocker, 25.0, 30.0) < self._accel(mocker, 25.0, 0.0)
-
-  def test_low_speed_less_limiting(self, mocker):
-    """Test less limiting at low speeds."""
-    assert self._accel(mocker, 5.0, 30.0) > self._accel(mocker, 30.0, 30.0)
-
-  def test_negative_angle(self, mocker):
-    """Test works with negative steering angles."""
-    assert self._accel(mocker, 20.0, 30.0) == pytest.approx(self._accel(mocker, 20.0, -30.0), abs=1e-5)
-
-  def test_floored_at_a_cruise_min(self, mocker):
+  def test_floored_at_a_cruise_min(self):
     """Test a deceleration request is floored at A_CRUISE_MIN."""
-    CP = create_mock_cp(mocker)
-    result = get_cruise_accel(
-      e2e=False, v_cruise=0.0, v_ego=30.0, a_cruise_prev=A_CRUISE_MIN,
-      angle_steers=0.0, CP=CP, dt=1.0, accel_coast=0.0, allow_throttle=True,
-    )
-    assert result >= A_CRUISE_MIN
+    assert get_cruise_accel(0.0, 30.0, A_CRUISE_MIN, A_CRUISE_MIN, 1.0) == pytest.approx(A_CRUISE_MIN)
 
-  def test_jerk_clamp_limits_change(self, mocker):
-    """Test the accel step is bounded by the jerk table around a_cruise_prev."""
-    # small dt -> the jerk clamp binds, so the result stays near a_cruise_prev
-    result = self._accel(mocker, 20.0, 0.0, a_cruise_prev=0.0, dt=0.01)
-    assert result == pytest.approx(0.0, abs=0.05)
+  def test_a_min_override(self):
+    """Test the floor follows an explicit a_min."""
+    assert get_cruise_accel(0.0, 30.0, A_FORCE_DECEL_MIN, A_FORCE_DECEL_MIN, 1.0, a_min=A_FORCE_DECEL_MIN) == pytest.approx(A_FORCE_DECEL_MIN)
+
+  def test_jerk_clamp_limits_increase(self):
+    """Test the accel step up is bounded by the jerk table around a_cruise_prev."""
+    dt = 0.01
+    j = float(np.interp(20.0, J_CRUISE_BP, J_CRUISE_VALS))
+    assert get_cruise_accel(25.0, 20.0, 0.0, 0.0, dt) == pytest.approx(j * dt)
+
+  def test_jerk_clamp_ignores_a_target_prev_on_increase(self):
+    """Test the upper jerk bound is anchored on a_cruise_prev alone."""
+    dt = 0.01
+    j = float(np.interp(20.0, J_CRUISE_BP, J_CRUISE_VALS))
+    assert get_cruise_accel(25.0, 20.0, 0.0, 1.0, dt) == pytest.approx(j * dt)
+
+  def test_jerk_clamp_decrease_uses_lowest_previous_target(self):
+    """Test the lower jerk bound starts from min(a_cruise_prev, a_target_prev)."""
+    dt = 0.01
+    j = float(np.interp(20.0, J_CRUISE_BP, J_CRUISE_VALS))
+    assert get_cruise_accel(0.0, 20.0, 0.0, 0.0, dt) == pytest.approx(-j * dt)
+    assert get_cruise_accel(0.0, 20.0, 0.0, -0.4, dt) == pytest.approx(-0.4 - j * dt)
 
 
 class TestLongitudinalPlannerInit:
@@ -242,7 +174,8 @@ class TestLongitudinalPlannerInit:
 
     assert planner.CP == CP
     assert planner.fcw is False
-    assert planner.allow_throttle is True
+    assert isinstance(planner.accel_boost, AccelBoost)
+    assert isinstance(planner.curve_speed, CurveSpeed)
     assert planner.a_cruise == 0.0
     assert planner.output_a_target == 0.0
     assert planner.output_should_stop is False
@@ -270,48 +203,40 @@ class TestLongitudinalPlannerInit:
     assert len(planner.a_desired_trajectory) == CONTROL_N
     assert len(planner.j_desired_trajectory) == CONTROL_N
 
-# fork: upstream removed LongitudinalPlanner.prev_accel_clip and its per-frame 0.05
-# rate limit; the equivalent smoothing now lives in get_cruise_accel's J_CRUISE_VALS jerk
-# clamp, covered by TestCruiseAccelInTurns above.
 
-# fork: upstream removed LongitudinalPlanner.parse_model -- the position/velocity/
-# acceleration interpolation moved into the MPC call path and throttle_prob is now read
-# inline in update(). The throttle_prob threshold behavior it used to cover is exercised
-# through update() by the allow-throttle tests below.
+def create_mock_mpc(mocker, crash_cnt=0, a_solution=0.0):
+  """Patch LongitudinalMpc with a mock that returns flat solutions."""
+  mock_mpc = mocker.MagicMock()
+  mock_mpc.v_solution = np.zeros(13)  # T_IDXS_MPC has 13 elements
+  mock_mpc.a_solution = np.ones(13) * a_solution
+  mock_mpc.j_solution = np.zeros(12)  # One less than v/a solutions
+  mock_mpc.crash_cnt = crash_cnt
+  mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
+  return mock_mpc
+
 
 class TestLongitudinalPlannerUpdate:
   """Test LongitudinalPlanner.update method."""
 
   def test_update_resets_when_off(self, mocker):
-    """Test state resets when longitudinal control is off."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)  # T_IDXS_MPC has 13 elements
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)  # One less than v/a solutions
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
+    """Test state resets to the measured accel when longitudinal control is off."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
     planner.a_cruise = 2.0  # Set non-zero
+    planner.curve_speed.accel_offset = -0.3
 
-    sm = create_mock_sm(mocker, v_ego=10.0, long_control_off=True)
+    sm = create_mock_sm(mocker, v_ego=10.0, a_ego=0.5, long_control_off=True)
     planner.update(sm)
 
-    # a_desired should be clipped to cruise limits
-    assert planner.a_cruise <= get_max_accel(10.0)
+    # a_cruise restarts from aEgo and can move at most one jerk step from there
+    assert abs(planner.a_cruise - 0.5) <= max(J_CRUISE_VALS) * DT_MDL + 1e-6
+    # the curve offset restarts from zero and can only move one jerk step
+    assert abs(planner.curve_speed.accel_offset) <= MAX_OFFSET_JERK * DT_MDL + 1e-6
 
   def test_update_cruise_not_initialized(self, mocker):
     """Test reset when cruise not initialized."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
     sm = create_mock_sm(mocker, v_cruise=V_CRUISE_UNSET)
     planner.update(sm)
 
@@ -320,15 +245,8 @@ class TestLongitudinalPlannerUpdate:
 
   def test_update_fcw_triggered(self, mocker):
     """Test FCW is triggered on crash prediction."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 5  # Above threshold
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
+    create_mock_mpc(mocker, crash_cnt=5)  # Above threshold
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
     sm = create_mock_sm(mocker, standstill=False)
     planner.update(sm)
 
@@ -336,126 +254,126 @@ class TestLongitudinalPlannerUpdate:
 
   def test_update_no_fcw_at_standstill(self, mocker):
     """Test FCW not triggered at standstill."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 5
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
+    create_mock_mpc(mocker, crash_cnt=5)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
     sm = create_mock_sm(mocker, standstill=True)
     planner.update(sm)
 
     assert planner.fcw is False
 
-  def test_update_experimental_mode(self, mocker):
-    """Test blended mode in experimental mode."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
+  def test_update_no_fcw_low_crash_count(self, mocker):
+    """Test FCW needs more than two consecutive crash predictions."""
+    create_mock_mpc(mocker, crash_cnt=2)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    planner.update(create_mock_sm(mocker, standstill=False))
 
-    planner = LongitudinalPlanner(CP)
-    sm = create_mock_sm(mocker, experimental_mode=True)
-    planner.update(sm)
+    assert planner.fcw is False
 
-    # Check mode was set
-    mock_mpc.set_weights.assert_called()
+  def test_update_e2e_always_a_candidate(self, mocker):
+    """Test the model's accel is always considered (1.0: no Experimental mode toggle)."""
+    mock_mpc = create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    model = create_mock_model_msg(mocker, desired_accel=-2.0)
+    planner.update(create_mock_sm(mocker, v_ego=15.0, model_msg=model))
+
+    # the model asks for the most braking, so it wins over the MPC (0) and cruise (> 0)
+    assert planner.output_a_target == pytest.approx(-2.0)
+    assert mock_mpc.source == LongitudinalPlanSource.e2e
+
+  def test_update_cruise_limits_e2e(self, mocker):
+    """Test the set speed still caps the model: cruise wins when it asks for less accel."""
+    mock_mpc = create_mock_mpc(mocker)  # flat plan: the MPC asks for 0
+    planner = LongitudinalPlanner(create_mock_cp(mocker), init_v=15.0)
+    model = create_mock_model_msg(mocker, desired_accel=1.5)
+    # set speed (36 km/h = 10 m/s) well below the current speed
+    planner.update(create_mock_sm(mocker, v_ego=15.0, v_cruise=36.0, model_msg=model))
+
+    assert planner.output_a_target < 0.0
+    assert planner.output_a_target == pytest.approx(planner.a_cruise)
+    assert mock_mpc.source == LongitudinalPlanSource.cruise
+
+  def test_update_e2e_should_stop_propagates(self, mocker):
+    """Test the model's shouldStop sets the planner's should-stop output."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    model = create_mock_model_msg(mocker, should_stop=True)
+    planner.update(create_mock_sm(mocker, v_ego=15.0, model_msg=model))
+
+    assert planner.output_should_stop is True
+
+  def test_update_output_clipped_to_accel_limits(self, mocker):
+    """Test the output never asks for more braking than the actuation limit."""
+    from opendbc.car.interfaces import ACCEL_MIN
+
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    model = create_mock_model_msg(mocker, desired_accel=-50.0)
+    planner.update(create_mock_sm(mocker, v_ego=15.0, model_msg=model))
+
+    assert planner.output_a_target == pytest.approx(ACCEL_MIN)
 
   def test_update_force_decel(self, mocker):
-    """Test force decel sets v_cruise to zero."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
+    """Test force decel targets zero speed with the stronger force-decel floor."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker), init_v=15.0)
     sm = create_mock_sm(mocker, force_decel=True, v_ego=15.0)
+    for _ in range(200):
+      planner.update(sm)
+      assert planner.a_cruise >= A_FORCE_DECEL_MIN - 1e-6
+
+    assert planner.a_cruise == pytest.approx(A_FORCE_DECEL_MIN)
+
+  def test_update_cruise_decel_floor_without_force_decel(self, mocker):
+    """Test an ordinary set-speed reduction never brakes harder than A_CRUISE_MIN."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker), init_v=15.0)
+    sm = create_mock_sm(mocker, v_cruise=0.0, v_ego=15.0)
+    for _ in range(200):
+      planner.update(sm)
+      assert planner.a_cruise >= A_CRUISE_MIN - 1e-6
+
+    assert planner.a_cruise == pytest.approx(A_CRUISE_MIN)
+
+  def test_update_slows_for_curve(self, mocker):
+    """Test a predicted high lateral accel lowers the model's accel, one jerk step at a time."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    # 10-15 m/s * 0.3 rad/s = 3-4.5 m/s^2 lateral, above CurveSpeed's limit
+    model = create_mock_model_msg(mocker, desired_accel=-1.0, yaw_rate=0.3)
+    planner.update(create_mock_sm(mocker, v_ego=15.0, model_msg=model))
+
+    assert planner.curve_speed.accel_offset == pytest.approx(-MAX_OFFSET_JERK * DT_MDL)
+    assert planner.output_a_target == pytest.approx(-1.0 - MAX_OFFSET_JERK * DT_MDL)
+
+  def test_update_no_curve_offset_when_straight(self, mocker):
+    """Test no curve offset is applied on a straight road."""
+    create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    model = create_mock_model_msg(mocker, desired_accel=-1.0)
+    planner.update(create_mock_sm(mocker, v_ego=15.0, model_msg=model))
+
+    assert planner.curve_speed.accel_offset == 0.0
+    assert planner.output_a_target == pytest.approx(-1.0)
+
+  def test_update_stock_longitudinal_ignores_model_leads(self, mocker):
+    """Test without openpilot longitudinal the MPC runs from the measured state and radar only."""
+    mock_mpc = create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker, openpilot_long=False))
+    sm = create_mock_sm(mocker, v_ego=12.0, a_ego=0.3)
     planner.update(sm)
 
-    # fork: upstream stopped passing v_cruise into mpc.update; forceDecel now zeroes
-    # v_cruise on the way into get_cruise_accel, so the cruise target goes negative.
-    assert planner.a_cruise < 0.0
+    mock_mpc.set_cur_state.assert_called_once_with(12.0, 0.3)
+    assert mock_mpc.update.call_args.args[0] is None
+    assert mock_mpc.update.call_args.args[1] is sm['radarState']
 
-  def test_update_allow_throttle_low_prob(self, mocker):
-    """Test allow_throttle is False when throttle_prob is low."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
-    model = create_mock_model_msg(mocker, valid=True, throttle_prob=0.1)
-    sm = create_mock_sm(mocker, v_ego=10.0, model_msg=model)  # Above MIN_ALLOW_THROTTLE_SPEED
+  def test_update_openpilot_longitudinal_passes_model_to_mpc(self, mocker):
+    """Test with openpilot longitudinal the MPC gets the model message for its leads."""
+    mock_mpc = create_mock_mpc(mocker)
+    planner = LongitudinalPlanner(create_mock_cp(mocker, openpilot_long=True))
+    sm = create_mock_sm(mocker)
     planner.update(sm)
 
-    assert planner.allow_throttle is False
-
-  def test_update_allow_throttle_low_speed(self, mocker):
-    """Test allow_throttle is True at low speed regardless of prob."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
-    model = create_mock_model_msg(mocker, valid=True, throttle_prob=0.1)
-    sm = create_mock_sm(mocker, v_ego=1.0, model_msg=model)  # Below MIN_ALLOW_THROTTLE_SPEED
-    planner.update(sm)
-
-    assert planner.allow_throttle is True
-
-  def test_update_accel_clip_smoothed(self, mocker):
-    """Test accel clip values are smoothed frame to frame."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.ones(13) * 1.0  # Constant accel
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
-    # Set initial prev_accel_clip to extreme values
-    planner.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
-
-    sm = create_mock_sm(mocker, v_ego=15.0)
-    planner.update(sm)
-
-    # Clip values should only change by max 0.05 per frame
-    assert abs(planner.prev_accel_clip[0] - ACCEL_MIN) <= 0.05 + 0.001
-
-  def test_update_empty_orientation_ned_uses_default_coast(self, mocker):
-    """Test accel_coast defaults to ACCEL_MAX when orientationNED is empty."""
-    mock_mpc = mocker.MagicMock()
-    mock_mpc.v_solution = np.zeros(13)
-    mock_mpc.a_solution = np.zeros(13)
-    mock_mpc.j_solution = np.zeros(12)
-    mock_mpc.crash_cnt = 0
-    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
-    CP = create_mock_cp(mocker)
-
-    planner = LongitudinalPlanner(CP)
-    # Pass empty list for orientationNED to trigger fallback
-    sm = create_mock_sm(mocker, v_ego=15.0, orientation_ned=[])
-    planner.update(sm)
-
-    # Should have completed without error - internal accel_coast is ACCEL_MAX
-    assert planner.v_desired_filter.x >= 0
+    assert mock_mpc.update.call_args.args[0] is sm['modelV2']
 
 
 class TestLongitudinalPlannerPublish:
@@ -474,7 +392,6 @@ class TestLongitudinalPlannerPublish:
     planner = LongitudinalPlanner(CP)
     planner.output_a_target = 0.5
     planner.output_should_stop = False
-    planner.allow_throttle = True
     planner.fcw = False
     planner.v_desired_trajectory = np.ones(CONTROL_N) * 10.0
     planner.a_desired_trajectory = np.ones(CONTROL_N) * 0.5
@@ -505,7 +422,6 @@ class TestLongitudinalPlannerPublish:
     planner = LongitudinalPlanner(CP)
     planner.output_a_target = -1.5
     planner.output_should_stop = True
-    planner.allow_throttle = False
     planner.fcw = True
     planner.v_desired_trajectory = np.linspace(10, 0, CONTROL_N)
     planner.a_desired_trajectory = np.ones(CONTROL_N) * -1.5
@@ -525,30 +441,45 @@ class TestLongitudinalPlannerPublish:
     lp = mock_plan.longitudinalPlan
     assert lp.aTarget == -1.5
     assert lp.shouldStop is True
-    assert lp.allowThrottle is False
+    assert lp.allowBrake is True
     assert lp.fcw is True
     assert lp.hasLead is True
     assert lp.longitudinalPlanSource == 'lead0'
+
+  def test_publish_has_lead_from_second_lead(self, mocker):
+    """Test hasLead is set when only the second lead is present."""
+    mock_mpc = mocker.MagicMock()
+    mock_mpc.solve_time = 0.01
+    mock_mpc.source = 'lead1'
+    mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.LongitudinalMpc', return_value=mock_mpc)
+    mock_messaging = mocker.patch('openpilot.selfdrive.controls.lib.longitudinal_planner.messaging')
+
+    planner = LongitudinalPlanner(create_mock_cp(mocker))
+    mock_plan = mocker.MagicMock()
+    mock_plan.logMonoTime = 1000001
+    mock_messaging.new_message.return_value = mock_plan
+
+    sm = create_mock_sm(mocker)
+    sm['radarState'].leadTwo.present = True
+    planner.publish(sm, mocker.MagicMock())
+
+    assert mock_plan.longitudinalPlan.hasLead is True
 
 
 class TestConstants:
   """Test module constants."""
 
-  def test_a_cruise_max_vals_decreasing(self):
-    """Test A_CRUISE_MAX_VALS decreases with speed."""
-    for i in range(len(A_CRUISE_MAX_VALS) - 1):
-      assert A_CRUISE_MAX_VALS[i] >= A_CRUISE_MAX_VALS[i + 1]
+  def test_j_cruise_vals_decreasing(self):
+    """Test J_CRUISE_VALS decreases with speed."""
+    for i in range(len(J_CRUISE_VALS) - 1):
+      assert J_CRUISE_VALS[i] >= J_CRUISE_VALS[i + 1]
 
-  def test_a_cruise_max_bp_increasing(self):
-    """Test A_CRUISE_MAX_BP is increasing."""
-    for i in range(len(A_CRUISE_MAX_BP) - 1):
-      assert A_CRUISE_MAX_BP[i] < A_CRUISE_MAX_BP[i + 1]
+  def test_j_cruise_bp_increasing(self):
+    """Test J_CRUISE_BP is increasing."""
+    assert len(J_CRUISE_BP) == len(J_CRUISE_VALS)
+    for i in range(len(J_CRUISE_BP) - 1):
+      assert J_CRUISE_BP[i] < J_CRUISE_BP[i + 1]
 
-  def test_allow_throttle_threshold_valid(self):
-    """Test ALLOW_THROTTLE_THRESHOLD is in valid range."""
-    assert ALLOW_THROTTLE_THRESHOLD > 0
-    assert ALLOW_THROTTLE_THRESHOLD < 1
-
-  def test_min_allow_throttle_speed_positive(self):
-    """Test MIN_ALLOW_THROTTLE_SPEED is positive."""
-    assert MIN_ALLOW_THROTTLE_SPEED > 0
+  def test_decel_floors_ordered(self):
+    """Test force decel brakes harder than ordinary cruise, and both are decelerations."""
+    assert A_FORCE_DECEL_MIN < A_CRUISE_MIN < 0

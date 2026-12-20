@@ -323,7 +323,7 @@ def download_ci_segment(segment_id: str, output_dir: str | Path) -> Path:
     return output_path
 
   print(f"Downloading {url}...")
-  resp = requests.get(url, stream=True)
+  resp = requests.get(url, stream=True, timeout=60)
   resp.raise_for_status()
 
   with open(output_path, "wb") as f:

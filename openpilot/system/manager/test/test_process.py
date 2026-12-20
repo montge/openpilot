@@ -19,6 +19,10 @@ from openpilot.system.manager.process import (
 )
 
 
+def always_run(started, params, CP):
+  return True
+
+
 class TestJoinProcess:
   """Test join_process function."""
 
@@ -114,6 +118,8 @@ class TestManagerProcess:
   def test_signal_sends_signal(self, mocker):
     """Test signal sends signal to running process."""
     mock_kill = mocker.patch('os.kill')
+    mock_killpg = mocker.patch('os.killpg')
+    mocker.patch('os.getpgid', return_value=999)  # not a process group leader
     mp = self._create_manager_process()
     mp.proc = mocker.MagicMock(spec=Process)
     mp.proc.exitcode = None
@@ -122,6 +128,22 @@ class TestManagerProcess:
     mp.signal(signal.SIGTERM)
 
     mock_kill.assert_called_once_with(12345, signal.SIGTERM)
+    mock_killpg.assert_not_called()
+
+  def test_signal_group_leader_signals_whole_group(self, mocker):
+    """Test signal goes to the whole process group when the process leads one."""
+    mock_kill = mocker.patch('os.kill')
+    mock_killpg = mocker.patch('os.killpg')
+    mocker.patch('os.getpgid', return_value=12345)
+    mp = self._create_manager_process()
+    mp.proc = mocker.MagicMock(spec=Process)
+    mp.proc.exitcode = None
+    mp.proc.pid = 12345
+
+    mp.signal(signal.SIGTERM)
+
+    mock_killpg.assert_called_once_with(12345, signal.SIGTERM)
+    mock_kill.assert_not_called()
 
   def test_stop_no_proc(self):
     """Test stop returns None when no process."""
@@ -148,14 +170,13 @@ class TestNativeProcess:
       cmdline=["./test"],
       should_run=should_run,
       enabled=True,
-      sigkill=False,
     )
 
     assert proc.name == "test_native"
     assert proc.cwd == "test_cwd"
     assert proc.cmdline == ["./test"]
     assert proc.enabled is True
-    assert proc.sigkill is False
+    assert proc.should_run is should_run
 
   def test_start_when_already_running(self, mocker):
     """Test start() does nothing if process is already running."""
@@ -186,13 +207,12 @@ class TestPythonProcess:
       module="openpilot.system.test",
       should_run=should_run,
       enabled=True,
-      sigkill=False,
     )
 
     assert proc.name == "test_python"
     assert proc.module == "openpilot.system.test"
     assert proc.enabled is True
-    assert proc.sigkill is False
+    assert proc.should_run is should_run
 
   def test_start_when_already_running(self, mocker):
     """Test start() does nothing if process is already running."""
@@ -217,6 +237,7 @@ class TestDaemonProcess:
       name="test_daemon",
       module="openpilot.system.test",
       param_name="TestPid",
+      should_run=always_run,
       enabled=True,
     )
 
@@ -224,14 +245,7 @@ class TestDaemonProcess:
     assert proc.module == "openpilot.system.test"
     assert proc.param_name == "TestPid"
     assert proc.enabled is True
-
-  def test_should_run_always_true(self):
-    """Test should_run always returns True."""
-    result = DaemonProcess.should_run(True, None, None)
-    assert result is True
-
-    result = DaemonProcess.should_run(False, None, None)
-    assert result is True
+    assert proc.should_run is always_run
 
   def test_stop_does_nothing(self):
     """Test stop() does nothing for daemon processes."""
@@ -239,6 +253,7 @@ class TestDaemonProcess:
       name="test",
       module="test_module",
       param_name="TestPid",
+      should_run=always_run,
     )
     # Should not raise and return None
     result = proc.stop()

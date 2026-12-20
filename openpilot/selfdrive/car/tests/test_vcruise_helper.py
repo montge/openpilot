@@ -10,7 +10,6 @@ from openpilot.selfdrive.car.cruise import (
   V_CRUISE_MAX,
   V_CRUISE_UNSET,
   V_CRUISE_INITIAL,
-  V_CRUISE_INITIAL_EXPERIMENTAL_MODE,
   IMPERIAL_INCREMENT,
   CRUISE_LONG_PRESS,
   CRUISE_NEAREST_FUNC,
@@ -31,8 +30,6 @@ class TestVCruiseConstants:
 
   def test_initial_speeds(self):
     assert V_CRUISE_INITIAL == 40
-    assert V_CRUISE_INITIAL_EXPERIMENTAL_MODE == 105
-    assert V_CRUISE_INITIAL_EXPERIMENTAL_MODE > V_CRUISE_INITIAL
 
   def test_imperial_increment(self):
     # IMPERIAL_INCREMENT is rounded to 1 decimal place (1.6) to avoid rounding errors
@@ -167,6 +164,8 @@ class TestUpdateVCruisePCM:
 class TestUpdateVCruiseNonPCM:
   """Test update_v_cruise with non-PCM cruise (button-based)"""
 
+  pcm_cruise: bool
+
   def setup_method(self):
     self.CP = car.CarParams.new_message(pcmCruise=self.pcm_cruise)
     self.helper = VCruiseHelper(self.CP)
@@ -177,12 +176,12 @@ class TestUpdateVCruiseNonPCM:
     for _ in range(2):
       self.helper.update_v_cruise(car.CarState.new_message(cruiseState={"available": False}), enabled=False, is_metric=False)
 
-  def enable(self, v_ego, experimental_mode):
-    self.helper.initialize_v_cruise(car.CarState.new_message(vEgo=v_ego), experimental_mode)
+  def enable(self, v_ego, initial_speed=V_CRUISE_INITIAL):
+    self.helper.initialize_v_cruise(car.CarState.new_message(vEgo=v_ego), initial_speed)
 
   def test_disabled_does_not_update(self):
     """When disabled, button presses should not change speed"""
-    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS)
     initial_speed = self.helper.v_cruise_kph
 
     CS = car.CarState.new_message(cruiseState={"available": True})
@@ -193,7 +192,7 @@ class TestUpdateVCruiseNonPCM:
 
   def test_metric_increment(self):
     """In metric mode, increment should be 1 kph"""
-    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS)
 
     # Press accel button
     CS = car.CarState.new_message(cruiseState={"available": True})
@@ -211,7 +210,7 @@ class TestUpdateVCruiseNonPCM:
 
   def test_imperial_increment(self):
     """In imperial mode, increment should be about 1.6 kph (1 mph)"""
-    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS)
 
     # Press accel button
     CS = car.CarState.new_message(cruiseState={"available": True})
@@ -229,7 +228,7 @@ class TestUpdateVCruiseNonPCM:
 
   def test_decel_decreases_speed(self):
     """Decel button should decrease speed"""
-    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_INITIAL * CV.KPH_TO_MS)
 
     # Press decel button
     CS = car.CarState.new_message(cruiseState={"available": True})
@@ -247,7 +246,7 @@ class TestUpdateVCruiseNonPCM:
 
   def test_speed_clipped_to_min(self):
     """Speed should not go below V_CRUISE_MIN"""
-    self.enable(V_CRUISE_MIN * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_MIN * CV.KPH_TO_MS)
     self.helper.v_cruise_kph = V_CRUISE_MIN
 
     # Press decel button
@@ -264,7 +263,7 @@ class TestUpdateVCruiseNonPCM:
 
   def test_speed_clipped_to_max(self):
     """Speed should not exceed V_CRUISE_MAX"""
-    self.enable(V_CRUISE_MAX * CV.KPH_TO_MS, False)
+    self.enable(V_CRUISE_MAX * CV.KPH_TO_MS)
     self.helper.v_cruise_kph = V_CRUISE_MAX
 
     # Press accel button
@@ -406,7 +405,7 @@ class TestInitializeVCruise:
     helper = VCruiseHelper(CP)
     helper.v_cruise_kph = V_CRUISE_UNSET
 
-    helper.initialize_v_cruise(car.CarState.new_message(vEgo=20), experimental_mode=False)
+    helper.initialize_v_cruise(car.CarState.new_message(vEgo=20), V_CRUISE_INITIAL)
 
     assert helper.v_cruise_kph == V_CRUISE_UNSET
 
@@ -414,7 +413,7 @@ class TestInitializeVCruise:
     v_ego_ms = 30.0  # 30 m/s = 108 kph
     CS = car.CarState.new_message(vEgo=v_ego_ms)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     expected = int(round(np.clip(v_ego_ms * CV.MS_TO_KPH, V_CRUISE_INITIAL, V_CRUISE_MAX)))
     assert self.helper.v_cruise_kph == expected
@@ -424,7 +423,7 @@ class TestInitializeVCruise:
     v_ego_ms = 5.0  # 5 m/s = 18 kph (below V_CRUISE_INITIAL)
     CS = car.CarState.new_message(vEgo=v_ego_ms)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert self.helper.v_cruise_kph == V_CRUISE_INITIAL
 
@@ -433,18 +432,18 @@ class TestInitializeVCruise:
     v_ego_ms = 50.0  # 50 m/s = 180 kph (above V_CRUISE_MAX)
     CS = car.CarState.new_message(vEgo=v_ego_ms)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert self.helper.v_cruise_kph == V_CRUISE_MAX
 
-  def test_initialize_experimental_mode_uses_higher_initial(self):
-    """Experimental mode should use V_CRUISE_INITIAL_EXPERIMENTAL_MODE"""
+  def test_initialize_uses_configured_initial_speed(self):
+    """A configured initial speed above the current speed should be used"""
     v_ego_ms = 5.0  # Low speed
     CS = car.CarState.new_message(vEgo=v_ego_ms)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=True)
+    self.helper.initialize_v_cruise(CS, 105)
 
-    assert self.helper.v_cruise_kph == V_CRUISE_INITIAL_EXPERIMENTAL_MODE
+    assert self.helper.v_cruise_kph == 105
 
   def test_resume_restores_last_speed(self):
     """Pressing accelCruise or resumeCruise should restore last speed"""
@@ -469,7 +468,7 @@ class TestInitializeVCruise:
     self.helper.v_cruise_kph = 50  # Set to something to mark as initialized
     self.helper.v_cruise_kph_last = 80
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert self.helper.v_cruise_kph == 80
 
@@ -477,7 +476,7 @@ class TestInitializeVCruise:
     v_ego_ms = 25.0
     CS = car.CarState.new_message(vEgo=v_ego_ms)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert self.helper.v_cruise_cluster_kph == self.helper.v_cruise_kph
 
@@ -586,7 +585,7 @@ class TestEdgeCases:
     """Test initialization at zero speed"""
     CS = car.CarState.new_message(vEgo=0)
 
-    self.helper.initialize_v_cruise(CS, experimental_mode=False)
+    self.helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert self.helper.v_cruise_kph == V_CRUISE_INITIAL
 

@@ -293,8 +293,8 @@ class InferenceServer:
           print(f"Invalid message format: {len(parts)} parts")
           continue
 
-        topic, metadata, jpeg_data = parts
-        frame_id, width, height = struct.unpack("QII", metadata)
+        _topic, metadata, jpeg_data = parts
+        frame_id, _width, _height = struct.unpack("QII", metadata)
 
         # Decode JPEG to NV12
         nv12_data = jpeg_to_nv12(jpeg_data, self.width, self.height)
@@ -350,7 +350,7 @@ def test_server(port: int):
   try:
     parts = socket.recv_multipart()
     if len(parts) == 3:
-      topic, metadata, jpeg_data = parts
+      _topic, metadata, jpeg_data = parts
       frame_id, width, height = struct.unpack("QII", metadata)
       print("\nReceived frame:")
       print(f"  Frame ID: {frame_id}")

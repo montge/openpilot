@@ -56,6 +56,7 @@ class TestTimestampPattern:
     """Test timestamp captures named group."""
     pattern = re.compile(f'^{RE.TIMESTAMP}$')
     match = pattern.match('2024-01-15--12-30-45')
+    assert match is not None
 
     assert match.group('timestamp') == '2024-01-15--12-30-45'
 
@@ -82,6 +83,7 @@ class TestLogIdV2Pattern:
     """Test v2 log ID captures named groups."""
     pattern = re.compile(f'^{RE.LOG_ID_V2}$')
     match = pattern.match('deadbeef--abcde12345')
+    assert match is not None
 
     assert match.group('count') == 'deadbeef'
     assert match.group('uid') == 'abcde12345'
@@ -108,6 +110,7 @@ class TestRouteNamePattern:
     """Test route name captures named groups."""
     pattern = re.compile(f'^{RE.ROUTE_NAME}$')
     match = pattern.match('0123456789abcdef|2024-01-15--12-30-45')
+    assert match is not None
 
     assert match.group('dongle_id') == '0123456789abcdef'
     assert match.group('log_id') == '2024-01-15--12-30-45'
@@ -129,6 +132,7 @@ class TestSegmentNamePattern:
     """Test segment name captures segment number."""
     pattern = re.compile(f'^{RE.SEGMENT_NAME}$')
     match = pattern.match('0123456789abcdef|2024-01-15--12-30-45--42')
+    assert match is not None
 
     assert match.group('segment_num') == '42'
 
@@ -140,6 +144,7 @@ class TestSlicePattern:
     """Test full slice with start:end:step."""
     pattern = re.compile(f'^{RE.SLICE}$')
     match = pattern.match('0:10:2')
+    assert match is not None
 
     assert match.group('start') == '0'
     assert match.group('end') == '10'
@@ -149,6 +154,7 @@ class TestSlicePattern:
     """Test slice with start only."""
     pattern = re.compile(f'^{RE.SLICE}$')
     match = pattern.match('5')
+    assert match is not None
 
     assert match.group('start') == '5'
 
@@ -156,6 +162,7 @@ class TestSlicePattern:
     """Test slice with start:end."""
     pattern = re.compile(f'^{RE.SLICE}$')
     match = pattern.match('0:10')
+    assert match is not None
 
     assert match.group('start') == '0'
     assert match.group('end') == '10'
@@ -164,6 +171,7 @@ class TestSlicePattern:
     """Test slice with negative indices."""
     pattern = re.compile(f'^{RE.SLICE}$')
     match = pattern.match('-5:-1')
+    assert match is not None
 
     assert match.group('start') == '-5'
     assert match.group('end') == '-1'
@@ -184,9 +192,11 @@ class TestSegmentRangePattern:
     pattern = re.compile(f'^{RE.SEGMENT_RANGE}$')
 
     match = pattern.match('0123456789abcdef|2024-01-15--12-30-45--0:10/q')
+    assert match is not None
     assert match.group('selector') == 'q'
 
     match = pattern.match('0123456789abcdef|2024-01-15--12-30-45/5/a')
+    assert match is not None
     assert match.group('selector') == 'a'
 
   def test_route_only(self):

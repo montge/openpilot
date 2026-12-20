@@ -30,11 +30,6 @@ def as_procs(procs: Sequence[ManagerProcess]) -> ValuesView[ManagerProcess]:
 class DummyProcess(ManagerProcess):
   """A minimal test process for unit testing ManagerProcess behavior."""
 
-  # Stop children with SIGKILL: SIGINT raises KeyboardInterrupt inside the
-  # fork-started child, whose inherited pytest-xdist/execnet state can take
-  # down the whole test worker on Linux.
-  sigkill = True
-
   def __init__(self, name: str, should_run_fn: Callable | None = None, enabled: bool = True):
     self.name = name
     self.should_run = should_run_fn or (lambda started, params, CP: True)
@@ -53,6 +48,13 @@ class DummyProcess(ManagerProcess):
     self.proc = Process(target=simple_target, name=self.name)
     self.proc.start()
     self.shutting_down = False
+
+  def stop(self, retry: bool = True, block: bool = True, sig: signal.Signals | None = None) -> int | None:
+    # Stop children with SIGKILL unless a test asks for a specific signal:
+    # ManagerProcess defaults to SIGINT, which raises KeyboardInterrupt inside the
+    # fork-started child, whose inherited pytest-xdist/execnet state can take
+    # down the whole test worker on Linux.
+    return super().stop(retry=retry, block=block, sig=signal.SIGKILL if sig is None else sig)
 
 
 def simple_target():
@@ -91,25 +93,25 @@ class TestProcessLifecycle:
   def test_process_stop_with_sigint(self):
     """Test that a process responds to SIGINT."""
     proc = DummyProcess("test_sigint")
-    proc.sigkill = False
 
     proc.start()
+    assert proc.proc is not None
     assert proc.proc.is_alive()
 
-    exit_code = proc.stop(block=True)
+    exit_code = proc.stop(block=True, sig=signal.SIGINT)
     assert proc.proc is None
     # Process should have exited (either via SIGINT or fallback SIGKILL)
     assert exit_code is not None
 
   def test_process_stop_with_sigkill(self):
-    """Test that a process with sigkill=True uses SIGKILL."""
+    """Test that stop() with an explicit SIGKILL kills the process."""
     proc = DummyProcess("test_sigkill")
-    proc.sigkill = True
 
     proc.start()
+    assert proc.proc is not None
     assert proc.proc.is_alive()
 
-    exit_code = proc.stop(block=True)
+    exit_code = proc.stop(block=True, sig=signal.SIGKILL)
     assert proc.proc is None
     assert exit_code == -signal.SIGKILL
 
@@ -136,6 +138,7 @@ class TestProcessLifecycle:
     """Test that starting an already running process does nothing."""
     proc = DummyProcess("test_double_start")
     proc.start()
+    assert proc.proc is not None
     original_pid = proc.proc.pid
 
     proc.start()  # Should be a no-op
@@ -147,6 +150,7 @@ class TestProcessLifecycle:
     """Test that start() properly stops a shutting_down process first."""
     proc = DummyProcess("test_shutdown_start")
     proc.start()
+    assert proc.proc is not None
     original_pid = proc.proc.pid
 
     # Simulate a non-blocking stop
@@ -333,18 +337,20 @@ class TestJoinProcess:
 class TestDaemonProcess:
   """Tests for DaemonProcess class."""
 
-  def test_daemon_should_run_always_true(self):
-    """Test that DaemonProcess.should_run always returns True."""
-    proc = DaemonProcess(name="test_daemon", module="test.module", param_name="TestPid")
+  def test_daemon_uses_given_should_run(self):
+    """Test that DaemonProcess uses the should_run callback it is given."""
+    proc = DaemonProcess(name="test_daemon", module="test.module", param_name="TestPid",
+                         should_run=lambda started, params, CP: not started)
 
     params = Params()
-    CP = car.CarParams.new_message()
-    assert proc.should_run(True, params, CP) is True
+    CP = car.CarParams()
+    assert proc.should_run(True, params, CP) is False
     assert proc.should_run(False, params, CP) is True
 
   def test_daemon_stop_is_noop(self):
     """Test that DaemonProcess.stop() does nothing."""
-    proc = DaemonProcess(name="test_daemon", module="test.module", param_name="TestPid")
+    proc = DaemonProcess(name="test_daemon", module="test.module", param_name="TestPid",
+                         should_run=lambda started, params, CP: True)
 
     # Should not raise
     result = proc.stop()

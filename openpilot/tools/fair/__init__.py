@@ -19,9 +19,9 @@ from openpilot.tools.fair.models import (
 )
 
 __all__ = [
-  "DINOV2_AVAILABLE",
   "COTRACKER_AVAILABLE",
   "DETR_AVAILABLE",
+  "DINOV2_AVAILABLE",
   "SAM2_AVAILABLE",
   "UNSAMFLOW_AVAILABLE",
 ]

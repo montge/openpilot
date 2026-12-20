@@ -2,10 +2,13 @@
 
 import logging
 import os
+import socket
 import tempfile
 
 
+from openpilot.common.hardware.hw import Paths
 from openpilot.common.swaglog import (
+  SWAGLOG_MAX_SIZE,
   SwaglogRotatingFileHandler,
   UnixDomainSocketHandler,
   ForwardingHandler,
@@ -53,6 +56,7 @@ class TestSwaglogRotatingFileHandler:
       handler = SwaglogRotatingFileHandler(base_filename, interval=3600, max_bytes=10)
 
       # Write some data to exceed max_bytes
+      assert handler.stream is not None
       handler.stream.write("x" * 20)
 
       record = mocker.MagicMock()
@@ -115,7 +119,6 @@ class TestUnixDomainSocketHandler:
     handler = UnixDomainSocketHandler(formatter)
 
     assert handler.pid is None
-    assert handler.zctx is None
     assert handler.sock is None
 
   def test_close_without_connection(self, mocker):
@@ -127,41 +130,74 @@ class TestUnixDomainSocketHandler:
     handler.close()
 
   def test_connect_creates_socket(self, mocker):
-    """Test connect creates ZMQ socket."""
-    mock_context = mocker.patch('zmq.Context')
-    formatter = mocker.MagicMock()
-    handler = UnixDomainSocketHandler(formatter)
-
-    mock_ctx = mocker.MagicMock()
-    mock_context.return_value = mock_ctx
-    mock_sock = mocker.MagicMock()
-    mock_ctx.socket.return_value = mock_sock
+    """Test connect creates a non-blocking unix datagram socket."""
+    mock_socket = mocker.patch('openpilot.common.swaglog.socket.socket')
+    mock_sock = mock_socket.return_value
+    handler = UnixDomainSocketHandler(mocker.MagicMock())
 
     handler.connect()
 
-    assert handler.zctx == mock_ctx
+    mock_socket.assert_called_once_with(socket.AF_UNIX, socket.SOCK_DGRAM)
     assert handler.sock == mock_sock
     assert handler.pid == os.getpid()
 
-    mock_sock.setsockopt.assert_called()
-    mock_sock.connect.assert_called()
+    mock_sock.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_SNDBUF, SWAGLOG_MAX_SIZE)
+    mock_sock.setblocking.assert_called_once_with(False)
 
-  def test_emit_handles_zmq_again_error(self, mocker):
-    """Test emit drops message silently on zmq.error.Again."""
-    import zmq
+  def test_connect_closes_previous_socket(self, mocker):
+    """Test connect closes the socket it replaces."""
+    mocker.patch('openpilot.common.swaglog.socket.socket')
+    handler = UnixDomainSocketHandler(mocker.MagicMock())
+    old_sock = mocker.MagicMock()
+    handler.sock = old_sock
 
+    handler.connect()
+
+    old_sock.close.assert_called_once()
+    assert handler.sock is not old_sock
+
+  def test_close_clears_socket(self, mocker):
+    """Test close closes and forgets the socket."""
+    handler = UnixDomainSocketHandler(mocker.MagicMock())
+    sock = mocker.MagicMock()
+    handler.sock = sock
+
+    handler.close()
+
+    sock.close.assert_called_once()
+    assert handler.sock is None
+
+  def test_emit_sends_level_prefixed_datagram(self, mocker):
+    """Test emit sends the level byte plus message to the swaglog socket path."""
+    formatter = mocker.MagicMock()
+    formatter.format.return_value = "test message\n"
+
+    handler = UnixDomainSocketHandler(formatter)
+    handler.pid = os.getpid()
+    sock = mocker.MagicMock()
+    handler.sock = sock
+
+    record = logging.LogRecord(name="test", level=logging.INFO, pathname="test.py", lineno=1, msg="test", args=(), exc_info=None)
+    handler.emit(record)
+
+    sock.sendto.assert_called_once_with((chr(logging.INFO) + "test message").encode('utf8'), Paths.swaglog_ipc())
+
+  def test_emit_drops_message_on_oserror(self, mocker):
+    """Test emit drops message silently when the socket send fails."""
     formatter = mocker.MagicMock()
     formatter.format.return_value = "test message"
 
     handler = UnixDomainSocketHandler(formatter)
     handler.pid = os.getpid()
-    handler.sock = mocker.MagicMock()
-    handler.sock.send.side_effect = zmq.error.Again()
+    sock = mocker.MagicMock()
+    sock.sendto.side_effect = BlockingIOError()
+    handler.sock = sock
 
     record = logging.LogRecord(name="test", level=logging.INFO, pathname="test.py", lineno=1, msg="test", args=(), exc_info=None)
 
     # Should not raise - message dropped silently
     handler.emit(record)
+    sock.sendto.assert_called_once()
 
 
 class TestForwardingHandler:
@@ -281,23 +317,24 @@ class TestUnixDomainSocketEmitEdgeCases:
 
   def test_emit_reconnects_on_fork(self, mocker):
     """Test emit reconnects when PID changes (after fork)."""
-
-    mock_context = mocker.patch('zmq.Context')
-    mock_ctx = mocker.MagicMock()
-    mock_context.return_value = mock_ctx
-    mock_sock = mocker.MagicMock()
-    mock_ctx.socket.return_value = mock_sock
+    mock_socket = mocker.patch('openpilot.common.swaglog.socket.socket')
+    new_sock = mock_socket.return_value
 
     formatter = mocker.MagicMock()
     formatter.format.return_value = "test message"
 
     handler = UnixDomainSocketHandler(formatter)
     handler.pid = os.getpid() - 1  # Simulate different PID (fork)
-    handler.sock = mock_sock
+    old_sock = mocker.MagicMock()
+    handler.sock = old_sock
 
     record = logging.LogRecord(name="test", level=logging.INFO, pathname="test.py", lineno=1, msg="test", args=(), exc_info=None)
 
     handler.emit(record)
 
-    # Should have reconnected (new context created)
-    mock_context.assert_called()
+    # Should have reconnected with a fresh socket and sent on it
+    old_sock.close.assert_called_once()
+    old_sock.sendto.assert_not_called()
+    assert handler.sock is new_sock
+    assert handler.pid == os.getpid()
+    new_sock.sendto.assert_called_once()

@@ -4,7 +4,7 @@ from openpilot.selfdrive.selfdrived.helpers import (
   ExcessiveActuationCheck,
   ExcessiveActuationType,
   MIN_EXCESSIVE_ACTUATION_COUNT,
-  MIN_LATERAL_ENGAGE_BUFFER,
+  MIN_ENGAGE_BUFFER,
 )
 
 
@@ -12,16 +12,22 @@ class TestExcessiveActuationCheck:
   """Tests for the ExcessiveActuationCheck safety class."""
 
   def _create_mocks(
-    self, mocker, long_active=True, lat_active=True, steering_pressed=False, v_ego=10.0, a_ego=0.0, accel_calibrated=0.0, yaw_rate=0.0, roll=0.0
+    self, mocker, long_active=True, lat_active=True, steering_pressed=False, v_ego=10.0, a_ego=0.0, accel_calibrated=0.0, yaw_rate=0.0, roll=0.0,
+    curvature=None, params_valid=True,
   ):
-    """Create mock objects for testing."""
+    """Create mock objects for testing.
+
+    curvature defaults to the one that matches yaw_rate, i.e. the steering angle agrees with the device.
+    """
+    if curvature is None:
+      curvature = yaw_rate / v_ego
+    messages = {
+      'carControl': mocker.MagicMock(longActive=long_active, latActive=lat_active),
+      'vehicleParameters': mocker.MagicMock(roll=roll, valid=params_valid),
+      'controlsState': mocker.MagicMock(curvature=curvature),
+    }
     sm = mocker.MagicMock()
-    sm.__getitem__ = mocker.MagicMock(
-      side_effect=lambda key: {
-        'carControl': mocker.MagicMock(longActive=long_active, latActive=lat_active),
-        'vehicleParameters': mocker.MagicMock(roll=roll),
-      }.get(key, mocker.MagicMock())
-    )
+    sm.__getitem__ = mocker.MagicMock(side_effect=lambda key: messages[key])
 
     CS = mocker.MagicMock()
     CS.vEgo = v_ego
@@ -38,7 +44,8 @@ class TestExcessiveActuationCheck:
     """Check should start with counters at zero."""
     check = ExcessiveActuationCheck()
     assert check._excessive_counter == 0
-    assert check._engaged_counter == 0
+    assert check._long_engaged_counter == 0
+    assert check._lat_engaged_counter == 0
 
   def test_normal_operation_no_excessive(self, mocker):
     """Normal driving should not trigger excessive actuation."""
@@ -50,7 +57,7 @@ class TestExcessiveActuationCheck:
       yaw_rate=0.1,
     )
 
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT + 10):
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 10):
       result = check.update(sm, CS, pose)
       assert result is None
 
@@ -64,11 +71,11 @@ class TestExcessiveActuationCheck:
       a_ego=excessive_accel,  # Match for livepose_valid
     )
 
-    # Need to exceed MIN_EXCESSIVE_ACTUATION_COUNT
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT + 1):
-      result = check.update(sm, CS, pose)
+    # Not flagged until engaged for MIN_ENGAGE_BUFFER frames and excessive for MIN_EXCESSIVE_ACTUATION_COUNT frames
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT):
+      assert check.update(sm, CS, pose) is None
 
-    assert result == ExcessiveActuationType.LONGITUDINAL
+    assert check.update(sm, CS, pose) == ExcessiveActuationType.LONGITUDINAL
 
   def test_excessive_longitudinal_accel_negative(self, mocker):
     """Excessive negative acceleration (braking) should trigger longitudinal type."""
@@ -80,10 +87,24 @@ class TestExcessiveActuationCheck:
       a_ego=excessive_accel,
     )
 
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT + 1):
-      result = check.update(sm, CS, pose)
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT):
+      assert check.update(sm, CS, pose) is None
 
-    assert result == ExcessiveActuationType.LONGITUDINAL
+    assert check.update(sm, CS, pose) == ExcessiveActuationType.LONGITUDINAL
+
+  def test_long_inactive_resets_engaged_counter(self, mocker):
+    """Longitudinal control going inactive should reset the longitudinal engage buffer."""
+    check = ExcessiveActuationCheck()
+    sm, CS, pose = self._create_mocks(mocker)
+
+    for _ in range(MIN_ENGAGE_BUFFER + 5):
+      check.update(sm, CS, pose)
+    assert check._long_engaged_counter > MIN_ENGAGE_BUFFER
+
+    sm_inactive, CS_inactive, pose_inactive = self._create_mocks(mocker, long_active=False)
+    check.update(sm_inactive, CS_inactive, pose_inactive)
+
+    assert check._long_engaged_counter == 0
 
   def test_no_excessive_when_long_inactive(self, mocker):
     """Should not detect excessive longitudinal when long control is inactive."""
@@ -96,13 +117,12 @@ class TestExcessiveActuationCheck:
       a_ego=excessive_accel,
     )
 
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT + 10):
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 10):
       result = check.update(sm, CS, pose)
-
-    assert result is None
+      assert result is None
 
   def test_excessive_lateral_requires_engaged_buffer(self, mocker):
-    """Lateral excessive check requires MIN_LATERAL_ENGAGE_BUFFER frames engaged."""
+    """Lateral excessive check requires MIN_ENGAGE_BUFFER frames engaged."""
     check = ExcessiveActuationCheck()
     # Create conditions for excessive lateral
     v_ego = 20.0
@@ -120,7 +140,7 @@ class TestExcessiveActuationCheck:
     )
 
     # First few frames should not trigger (building engage buffer)
-    for _ in range(MIN_LATERAL_ENGAGE_BUFFER):
+    for _ in range(MIN_ENGAGE_BUFFER):
       result = check.update(sm, CS, pose)
       assert result is None
 
@@ -130,22 +150,53 @@ class TestExcessiveActuationCheck:
 
     assert result == ExcessiveActuationType.LATERAL
 
+  def _excessive_lateral_result(self, mocker, **kwargs):
+    """Run long enough for an excessive lateral condition to be flagged, return the last result."""
+    check = ExcessiveActuationCheck()
+    v_ego = 20.0
+    excessive_yaw = (ISO_LATERAL_ACCEL * 2 + 1.0) / v_ego
+    sm, CS, pose = self._create_mocks(mocker, v_ego=v_ego, yaw_rate=excessive_yaw, **kwargs)
+
+    result = None
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 10):
+      result = check.update(sm, CS, pose)
+    return result
+
+  def test_excessive_lateral_flagged_when_steering_agrees(self, mocker):
+    """Baseline for the tests below: device yaw rate and steering curvature agree."""
+    assert self._excessive_lateral_result(mocker) == ExcessiveActuationType.LATERAL
+
+  def test_excessive_lateral_requires_steering_agreement(self, mocker):
+    """1.0: a yaw rate the steering angle does not back up (loose mount) is not flagged."""
+    # steering straight
+    assert self._excessive_lateral_result(mocker, curvature=0.0) is None
+    # steering the other way
+    assert self._excessive_lateral_result(mocker, curvature=-(ISO_LATERAL_ACCEL * 2 + 1.0) / 20.0 ** 2) is None
+    # steering the same way, but for less than ISO_LATERAL_ACCEL
+    assert self._excessive_lateral_result(mocker, curvature=(ISO_LATERAL_ACCEL - 0.5) / 20.0 ** 2) is None
+    # steering the same way for just over ISO_LATERAL_ACCEL is enough to agree
+    assert self._excessive_lateral_result(mocker, curvature=(ISO_LATERAL_ACCEL + 0.5) / 20.0 ** 2) == ExcessiveActuationType.LATERAL
+
+  def test_excessive_lateral_requires_valid_vehicle_parameters(self, mocker):
+    """1.0: the lateral check only runs while paramsd's roll and angle offset are valid."""
+    assert self._excessive_lateral_result(mocker, params_valid=False) is None
+
   def test_steering_pressed_resets_engaged_counter(self, mocker):
     """Steering press should reset the engaged counter."""
     check = ExcessiveActuationCheck()
     sm, CS, pose = self._create_mocks(mocker)
 
     # Build up engaged counter
-    for _ in range(MIN_LATERAL_ENGAGE_BUFFER + 5):
+    for _ in range(MIN_ENGAGE_BUFFER + 5):
       check.update(sm, CS, pose)
 
-    assert check._engaged_counter > MIN_LATERAL_ENGAGE_BUFFER
+    assert check._lat_engaged_counter > MIN_ENGAGE_BUFFER
 
     # Now press steering
     sm_pressed, CS_pressed, pose_pressed = self._create_mocks(mocker, steering_pressed=True)
     check.update(sm_pressed, CS_pressed, pose_pressed)
 
-    assert check._engaged_counter == 0
+    assert check._lat_engaged_counter == 0
 
   def test_lat_inactive_resets_engaged_counter(self, mocker):
     """Lateral control going inactive should reset engaged counter."""
@@ -153,14 +204,14 @@ class TestExcessiveActuationCheck:
     sm, CS, pose = self._create_mocks(mocker)
 
     # Build up engaged counter
-    for _ in range(MIN_LATERAL_ENGAGE_BUFFER + 5):
+    for _ in range(MIN_ENGAGE_BUFFER + 5):
       check.update(sm, CS, pose)
 
     # Now deactivate lateral
     sm_inactive, CS_inactive, pose_inactive = self._create_mocks(mocker, lat_active=False)
     check.update(sm_inactive, CS_inactive, pose_inactive)
 
-    assert check._engaged_counter == 0
+    assert check._lat_engaged_counter == 0
 
   def test_livepose_invalid_resets_excessive_counter(self, mocker):
     """Large difference between aEgo and calibrated accel should reset counter."""
@@ -172,9 +223,10 @@ class TestExcessiveActuationCheck:
       a_ego=excessive_accel,  # Valid initially
     )
 
-    # Build up excessive counter
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT - 1):
+    # Build up excessive counter (starts counting once past the engage buffer)
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT - 1):
       check.update(sm, CS, pose)
+    assert check._excessive_counter > 0
 
     # Now make livepose invalid (aEgo differs from calibrated by more than 2)
     sm_invalid, CS_invalid, pose_invalid = self._create_mocks(
@@ -196,9 +248,10 @@ class TestExcessiveActuationCheck:
       a_ego=excessive_accel,
     )
 
-    # Build up some counter
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT - 5):
+    # Build up some counter (starts counting once past the engage buffer)
+    for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT - 5):
       check.update(sm_excessive, CS_excessive, pose_excessive)
+    assert check._excessive_counter > 0
 
     # Now return to normal
     sm_normal, CS_normal, pose_normal = self._create_mocks(
@@ -212,39 +265,22 @@ class TestExcessiveActuationCheck:
 
   def test_roll_compensation_in_lateral_check(self, mocker):
     """Roll compensation should be included in lateral acceleration calculation."""
-    check = ExcessiveActuationCheck()
     v_ego = 20.0
-    # If roll is present, it compensates for some lateral accel
     # roll_compensated = v_ego * yaw_rate - sin(roll) * g
+    # a yaw rate just over the threshold on a flat road...
+    over_threshold_yaw = (ISO_LATERAL_ACCEL * 2 + 0.5) / v_ego
 
-    # Without roll: yaw_rate that would just exceed threshold
-    threshold_yaw = (ISO_LATERAL_ACCEL * 2) / v_ego
+    def run(roll):
+      check = ExcessiveActuationCheck()
+      sm, CS, pose = self._create_mocks(mocker, v_ego=v_ego, yaw_rate=over_threshold_yaw, roll=roll)
+      result = None
+      for _ in range(MIN_ENGAGE_BUFFER + MIN_EXCESSIVE_ACTUATION_COUNT + 10):
+        result = check.update(sm, CS, pose)
+      return result
 
-    # With roll compensation, the same yaw_rate might not exceed
-    # sin(roll) * g subtracts from the lateral accel
-    roll = 0.1  # Positive roll (banked road)
-
-    sm, CS, pose = self._create_mocks(
-      mocker,
-      v_ego=v_ego,
-      yaw_rate=threshold_yaw,  # Would exceed without roll
-      roll=roll,
-      a_ego=0.0,
-      accel_calibrated=0.0,
-    )
-
-    # First pass engage buffer
-    for _ in range(MIN_LATERAL_ENGAGE_BUFFER + 1):
-      check.update(sm, CS, pose)
-
-    # Then check excessive counter
-    for _ in range(MIN_EXCESSIVE_ACTUATION_COUNT + 10):
-      result = check.update(sm, CS, pose)
-
-    # With roll compensation, the actual lateral accel is reduced
-    # So depending on the values, it may or may not trigger
-    # This test just verifies the code path runs without error
-    assert result is None or result == ExcessiveActuationType.LATERAL
+    assert run(roll=0.0) == ExcessiveActuationType.LATERAL
+    # ...is explained by the bank (sin(0.1) * g is about 1 m/s^2) on a banked road
+    assert run(roll=0.1) is None
 
 
 class TestExcessiveActuationTypeEnum:

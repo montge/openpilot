@@ -113,7 +113,7 @@ class TestClipCurvature:
     max_rate = MAX_LATERAL_JERK / (v_ego**2) * DT_CTRL
     new_curv = max_rate * 0.5  # Half the max rate
 
-    result, limited = clip_curvature(v_ego, prev_curv, new_curv, roll=0.0)
+    result, _limited = clip_curvature(v_ego, prev_curv, new_curv, roll=0.0)
     assert abs(result - new_curv) < 1e-5
 
   def test_curvature_jerk_limited(self):
@@ -123,7 +123,7 @@ class TestClipCurvature:
     new_curv = 0.1  # Large step from 0
     roll = 0.0
 
-    result, limited = clip_curvature(v_ego, prev_curv, new_curv, roll)
+    result, _limited = clip_curvature(v_ego, prev_curv, new_curv, roll)
     max_rate = MAX_LATERAL_JERK / (v_ego**2) * DT_CTRL
     # Result should be limited to max jerk rate
     assert abs(result - prev_curv) <= max_rate + 1e-6

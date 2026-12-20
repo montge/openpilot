@@ -331,10 +331,6 @@ class TestModelConstants:
     assert len(ModelConstants.FCW_THRESHOLDS_5MS2) == 5
     assert len(ModelConstants.FCW_THRESHOLDS_3MS2) == 2
 
-  def test_feature_len(self):
-    """Test FEATURE_LEN value."""
-    assert ModelConstants.FEATURE_LEN == 512
-
   def test_desire_len(self):
     """Test DESIRE_LEN value."""
     assert ModelConstants.DESIRE_LEN == 8

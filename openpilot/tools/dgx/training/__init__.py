@@ -25,18 +25,18 @@ try:
 
   __all__.extend(
     [
+      "CombinedTrainingLoss",
+      "DoRAConv2d",
       # DoRA
       "DoRALinear",
-      "DoRAConv2d",
-      "apply_dora_to_model",
-      "get_dora_parameters",
-      "count_parameters",
+      "FeatureDistillationLoss",
+      "GaussianNLLLoss",
       # Losses
       "LaplacianNLLLoss",
-      "GaussianNLLLoss",
       "PathDistillationLoss",
-      "FeatureDistillationLoss",
-      "CombinedTrainingLoss",
+      "apply_dora_to_model",
+      "count_parameters",
+      "get_dora_parameters",
     ]
   )
 except ImportError:

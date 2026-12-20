@@ -11,7 +11,6 @@ from openpilot.selfdrive.car.cruise import (
   V_CRUISE_MAX,
   V_CRUISE_UNSET,
   V_CRUISE_INITIAL,
-  V_CRUISE_INITIAL_EXPERIMENTAL_MODE,
   IMPERIAL_INCREMENT,
   CRUISE_LONG_PRESS,
 )
@@ -75,10 +74,6 @@ class TestConstants:
     assert V_CRUISE_INITIAL >= V_CRUISE_MIN
     assert V_CRUISE_INITIAL <= V_CRUISE_MAX
 
-  def test_v_cruise_initial_experimental_in_range(self):
-    """Test V_CRUISE_INITIAL_EXPERIMENTAL_MODE is in valid range."""
-    assert V_CRUISE_INITIAL_EXPERIMENTAL_MODE >= V_CRUISE_MIN
-    assert V_CRUISE_INITIAL_EXPERIMENTAL_MODE <= V_CRUISE_MAX
 
   def test_imperial_increment_positive(self):
     """Test IMPERIAL_INCREMENT is positive."""
@@ -262,7 +257,7 @@ class TestVCruiseHelperInitialize:
     helper.v_cruise_kph = V_CRUISE_UNSET
 
     CS = create_mock_cs(mocker, v_ego=50.0)
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     # Should remain UNSET since PCM handles it
     assert helper.v_cruise_kph == V_CRUISE_UNSET
@@ -273,19 +268,32 @@ class TestVCruiseHelperInitialize:
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=0.0)  # Stopped
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert helper.v_cruise_kph == V_CRUISE_INITIAL
 
-  def test_experimental_mode_initial_speed(self, mocker):
-    """Test experimental mode uses higher initial speed."""
+  def test_configured_initial_speed(self, mocker):
+    """Test a configured initial speed above V_CRUISE_INITIAL is used at standstill."""
     CP = create_mock_cp(mocker, pcm_cruise=False)
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=0.0)  # Stopped
-    helper.initialize_v_cruise(CS, experimental_mode=True)
+    helper.initialize_v_cruise(CS, 105)
 
-    assert helper.v_cruise_kph == V_CRUISE_INITIAL_EXPERIMENTAL_MODE
+    assert helper.v_cruise_kph == 105
+
+  def test_configured_initial_speed_clipped_to_bounds(self, mocker):
+    """Test a configured initial speed is clipped to [V_CRUISE_INITIAL, V_CRUISE_MAX]."""
+    CP = create_mock_cp(mocker, pcm_cruise=False)
+    CS = create_mock_cs(mocker, v_ego=0.0)
+
+    helper = VCruiseHelper(CP)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL - 20)
+    assert helper.v_cruise_kph == V_CRUISE_INITIAL
+
+    helper = VCruiseHelper(CP)
+    helper.initialize_v_cruise(CS, V_CRUISE_MAX + 20)
+    assert helper.v_cruise_kph == V_CRUISE_MAX
 
   def test_initialize_from_current_speed(self, mocker):
     """Test initialization clips to current vehicle speed."""
@@ -293,7 +301,7 @@ class TestVCruiseHelperInitialize:
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=80.0 * CV.KPH_TO_MS)  # 80 kph
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     # Should be around 80 kph (above V_CRUISE_INITIAL)
     assert helper.v_cruise_kph > V_CRUISE_INITIAL
@@ -305,7 +313,7 @@ class TestVCruiseHelperInitialize:
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=200.0 * CV.KPH_TO_MS)  # 200 kph (above max)
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert helper.v_cruise_kph == V_CRUISE_MAX
 
@@ -320,7 +328,7 @@ class TestVCruiseHelperInitialize:
     button = mocker.MagicMock()
     button.type = ButtonType.resumeCruise
     CS = create_mock_cs(mocker, button_events=[button])
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert helper.v_cruise_kph == 80
 
@@ -330,7 +338,7 @@ class TestVCruiseHelperInitialize:
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=50.0 * CV.KPH_TO_MS)
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     assert helper.v_cruise_kph == helper.v_cruise_cluster_kph
 
@@ -546,7 +554,7 @@ class TestVCruiseHelperIntegration:
 
     # Cruise becomes available, initialize
     CS = create_mock_cs(mocker, v_ego=50.0 * CV.KPH_TO_MS)
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
     assert helper.v_cruise_kph > 0
     assert helper.v_cruise_kph != V_CRUISE_UNSET
 

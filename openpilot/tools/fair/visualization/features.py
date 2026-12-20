@@ -83,7 +83,7 @@ def visualize_pca_features(
   if features.ndim == 3:
     features = features[0]  # Take first image
 
-  n_patches, d = features.shape
+  n_patches, _d = features.shape
 
   # Compute spatial dimensions
   h = w = int(math.sqrt(n_patches))
@@ -94,7 +94,7 @@ def visualize_pca_features(
   features_centered = features - features.mean(axis=0)
 
   # Simple PCA via SVD
-  u, s, vh = np.linalg.svd(features_centered, full_matrices=False)
+  _u, _s, vh = np.linalg.svd(features_centered, full_matrices=False)
   components = vh[:n_components]  # [n_components, D]
 
   # Project features
@@ -263,7 +263,7 @@ def compute_feature_similarity(
   Returns:
     Similarity map [H, W]
   """
-  n_patches, d = features.shape
+  n_patches, _d = features.shape
   h = w = int(math.sqrt(n_patches))
 
   # Get query feature

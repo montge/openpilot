@@ -198,11 +198,11 @@ class TestLatControlTorqueUpdateLiveParams:
     CP = create_mock_cp(mocker)
     CI = create_mock_ci(mocker)
     controller = LatControlTorque(CP, CI, 0.01)
-    mocker.patch.object(controller, 'update_limits')
+    mock_update_limits = mocker.patch.object(controller, 'update_limits')
 
     controller.update_torque_parameters(1.0, 0.0, 0.1)
 
-    controller.update_limits.assert_called_once()
+    mock_update_limits.assert_called_once()
 
 
 class TestLatControlTorqueUpdateLimits:
@@ -268,7 +268,7 @@ class TestLatControlTorqueUpdateActive:
     VM = create_mock_vm(mocker, calc_curvature_return=0.0)
     params = create_mock_params(mocker)
 
-    torque, angle, log = controller.update(
+    _torque, _angle, log = controller.update(
       active=True, CS=CS, VM=VM, params=params, steer_limited_by_safety=False, desired_curvature=0.01, curvature_limited=False, lat_delay=0.1
     )
 

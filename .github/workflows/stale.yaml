@@ -11,6 +11,8 @@ env:
 
 jobs:
   stale:
+    # fork: upstream's stale policy would label and auto-close the fork's own long-lived PRs
+    if: github.repository == 'commaai/openpilot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/stale@v10
@@ -32,6 +34,8 @@ jobs:
 
   # same as above, but give draft PRs more time
   stale_drafts:
+    # fork: upstream's stale policy would label and auto-close the fork's own long-lived PRs
+    if: github.repository == 'commaai/openpilot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/stale@v10

@@ -95,14 +95,14 @@ class TestPathsSwaglogIpc:
     os.environ.pop('OPENPILOT_PREFIX', None)
     result = Paths.swaglog_ipc()
 
-    assert result == "ipc:///tmp/logmessage"
+    assert result == "/tmp/logmessage"
 
   def test_swaglog_ipc_with_prefix(self, mocker):
     """Test swaglog_ipc includes prefix."""
     mocker.patch.dict(os.environ, {'OPENPILOT_PREFIX': '_test'})
     result = Paths.swaglog_ipc()
 
-    assert result == "ipc:///tmp/logmessage_test"
+    assert result == "/tmp/logmessage_test"
 
 
 class TestPathsDownloadCacheRoot:

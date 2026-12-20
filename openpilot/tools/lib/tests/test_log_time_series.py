@@ -2,130 +2,72 @@
 
 import numpy as np
 
-from openpilot.tools.lib.log_time_series import (
-  flatten_type_dict,
-  get_message_dict,
-  append_dict,
-  potentially_ragged_array,
-)
+from openpilot.cereal import messaging
+from openpilot.tools.lib.log_time_series import msgs_to_time_series, potentially_ragged_array
 
 
-class TestFlattenTypeDict:
-  """Test flatten_type_dict function."""
-
-  def test_flatten_simple_dict(self):
-    """Test flattening a simple dict."""
-    d = {'a': 1, 'b': 2}
-    result = flatten_type_dict(d)
-
-    assert result == {'a': 1, 'b': 2}
-
-  def test_flatten_nested_dict(self):
-    """Test flattening a nested dict."""
-    d = {'a': {'b': 1, 'c': 2}}
-    result = flatten_type_dict(d)
-
-    assert result == {'a/b': 1, 'a/c': 2}
-
-  def test_flatten_list_value(self):
-    """Test flattening with list values converts to numpy array."""
-    d = {'a': [1, 2, 3]}
-    result = flatten_type_dict(d)
-
-    assert 'a' in result
-    np.testing.assert_array_equal(result['a'], np.array([1, 2, 3]))
-
-  def test_flatten_deeply_nested(self):
-    """Test flattening deeply nested dict."""
-    d = {'a': {'b': {'c': 42}}}
-    result = flatten_type_dict(d)
-
-    assert result == {'a/b/c': 42}
+def make_msg(service, mono_time, **fields):
+  msg = messaging.new_message(service)
+  msg.logMonoTime = mono_time
+  msg.valid = True
+  for name, value in fields.items():
+    setattr(getattr(msg, service), name, value)
+  return msg.as_reader()
 
 
-class TestGetMessageDict:
-  """Test get_message_dict function."""
+class TestMsgsToTimeSeries:
+  """Test msgs_to_time_series function."""
 
-  def test_returns_none_for_qcomGnss(self, mocker):
-    """Test get_message_dict returns None for qcomGnss type."""
-    mock_msg = mocker.MagicMock()
-    mock_msg.valid = True
+  def test_columns_sorted_by_time(self):
+    """Test each service gets time-sorted columns for its fields."""
+    msgs = [make_msg('carState', int(2e9), vEgo=20.0), make_msg('carState', int(1e9), vEgo=10.0)]
 
-    result = get_message_dict(mock_msg, 'qcomGnss')
+    result = msgs_to_time_series(msgs)
 
-    assert result is None
+    np.testing.assert_allclose(result['carState']['t'], [1.0, 2.0])
+    np.testing.assert_allclose(result['carState']['vEgo'], [10.0, 20.0])
+    np.testing.assert_array_equal(result['carState']['_valid'], [True, True])
 
-  def test_returns_none_for_ubloxGnss(self, mocker):
-    """Test get_message_dict returns None for ubloxGnss type."""
-    mock_msg = mocker.MagicMock()
-    mock_msg.valid = True
+  def test_nested_struct_and_enum(self):
+    """Test nested structs flatten to slash-separated keys, enums become strings."""
+    msg = messaging.new_message('carState')
+    msg.logMonoTime = int(1e9)
+    msg.carState.cruiseState.speed = 30.0
+    msg.carState.gearShifter = 'drive'
 
-    result = get_message_dict(mock_msg, 'ubloxGnss')
+    result = msgs_to_time_series([msg.as_reader()])
 
-    assert result is None
+    np.testing.assert_allclose(result['carState']['cruiseState/speed'], [30.0])
+    assert result['carState']['gearShifter'][0] == 'drive'
 
-  def test_returns_none_when_no_to_dict(self, mocker):
-    """Test get_message_dict returns None when message has no to_dict."""
-    mock_msg = mocker.MagicMock()
-    mock_msg.valid = True
-    mock_inner = mocker.MagicMock(spec=[])  # No to_dict attribute
-    mock_msg._get.return_value = mock_inner
+  def test_list_fields_kept_as_rows(self):
+    """Test list fields become one row per message."""
+    msgs = [make_msg('deviceState', int(1e9), cpuTempC=[40.0, 41.0]), make_msg('deviceState', int(2e9), cpuTempC=[42.0, 43.0])]
 
-    result = get_message_dict(mock_msg, 'someType')
+    result = msgs_to_time_series(msgs)
 
-    assert result is None
+    np.testing.assert_allclose(result['deviceState']['cpuTempC'], [[40.0, 41.0], [42.0, 43.0]])
 
-  def test_returns_dict_with_valid_message(self, mocker):
-    """Test get_message_dict returns flattened dict for valid message."""
-    mock_msg = mocker.MagicMock()
-    mock_msg.valid = True
-    mock_inner = mocker.MagicMock()
-    mock_inner.to_dict.return_value = {'field1': 123, 'field2': 456}
-    mock_msg._get.return_value = mock_inner
+  def test_services_grouped_separately(self):
+    """Test messages are grouped by service."""
+    msgs = [make_msg('carState', int(1e9), vEgo=1.0), make_msg('deviceState', int(2e9))]
 
-    result = get_message_dict(mock_msg, 'carState')
+    result = msgs_to_time_series(msgs)
 
-    assert result is not None
-    assert result['field1'] == 123
-    assert result['field2'] == 456
-    assert result['_valid'] is True
+    assert set(result) == {'carState', 'deviceState'}
+    np.testing.assert_allclose(result['deviceState']['t'], [2.0])
 
+  def test_gnss_skipped(self):
+    """Test raw GNSS services are skipped."""
+    msgs = [make_msg('ubloxGnss', int(1e9)), make_msg('qcomGnss', int(1e9)), make_msg('carState', int(1e9))]
 
-class TestAppendDict:
-  """Test append_dict function."""
+    result = msgs_to_time_series(msgs)
 
-  def test_append_to_empty_values(self):
-    """Test appending to empty values dict creates group."""
-    values = {}
-    d = {'a': 1, 'b': 2}
+    assert set(result) == {'carState'}
 
-    append_dict('path', 0.5, d, values)
-
-    assert 'path' in values
-    assert values['path']['t'] == [0.5]
-    assert values['path']['a'] == [1]
-    assert values['path']['b'] == [2]
-
-  def test_append_to_existing_group(self):
-    """Test appending to existing group."""
-    values = {'path': {'t': [0.1], 'a': [10]}}
-    d = {'a': 20}
-
-    append_dict('path', 0.2, d, values)
-
-    assert values['path']['t'] == [0.1, 0.2]
-    assert values['path']['a'] == [10, 20]
-
-  def test_append_multiple_times(self):
-    """Test appending multiple times."""
-    values = {}
-
-    append_dict('path', 0.1, {'x': 1}, values)
-    append_dict('path', 0.2, {'x': 2}, values)
-    append_dict('path', 0.3, {'x': 3}, values)
-
-    assert values['path']['t'] == [0.1, 0.2, 0.3]
-    assert values['path']['x'] == [1, 2, 3]
+  def test_empty_input(self):
+    """Test no messages produces no series."""
+    assert msgs_to_time_series([]) == {}
 
 
 class TestPotentiallyRaggedArray:

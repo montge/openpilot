@@ -26,8 +26,8 @@ jobs:
           submodules: true
           lfs: false
 
-      - name: Pull LFS files (via .lfsconfig endpoint)
-        run: git lfs pull
+      - name: Pull LFS files (upstream's Hugging Face bucket client)
+        run: ./lfs.py pull
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -134,8 +134,8 @@ jobs:
           submodules: true
           lfs: false
 
-      - name: Pull LFS files (via .lfsconfig endpoint)
-        run: git lfs pull
+      - name: Pull LFS files (upstream's Hugging Face bucket client)
+        run: ./lfs.py pull
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -229,8 +229,8 @@ jobs:
           submodules: true
           lfs: false
 
-      - name: Pull LFS files (via .lfsconfig endpoint)
-        run: git lfs pull
+      - name: Pull LFS files (upstream's Hugging Face bucket client)
+        run: ./lfs.py pull
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -329,8 +329,8 @@ jobs:
           submodules: true
           lfs: false
 
-      - name: Pull LFS files (via .lfsconfig endpoint)
-        run: git lfs pull
+      - name: Pull LFS files (upstream's Hugging Face bucket client)
+        run: ./lfs.py pull
 
       - name: Set up Python
         uses: actions/setup-python@v5

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_opengl3_loader.h"
@@ -28,41 +29,48 @@ void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods
   ImGui_ImplGlfw_KeyCallback(window, key, scancode, action, mods);
   if (action == GLFW_PRESS) g_key_events.push_back({key, mods});
 }
-// imgui releases every mouse button when the window loses focus, which aborts a panel tear-off drag and
-// docks the panel back. X11 keeps delivering the drag through the implicit grab, so hold a focus loss back
-// while a button is down and deliver it after the release (see deliverPendingFocusLoss).
-GLFWwindow *g_focus_lost_window = nullptr;
-// macOS drops the button on its own when the focus moves, and holding the loss back there swallowed the
-// first click in a popup: the click makes the popup's window key, the main window's loss lands on the
-// release and imgui clears its mouse state before it sees that release
-void windowFocusCallback(GLFWwindow *w, int f) {
-#ifdef __APPLE__
-  ImGui_ImplGlfw_WindowFocusCallback(w, f);
-#else
-  if (f) {
-    g_focus_lost_window = nullptr;
-    ImGui_ImplGlfw_WindowFocusCallback(w, f);
-  } else {
-    g_focus_lost_window = w;
-  }
-#endif
-}
-bool anyMouseButtonDown(GLFWwindow *w) {
-  for (int b = GLFW_MOUSE_BUTTON_1; b <= GLFW_MOUSE_BUTTON_LAST; ++b) {
-    if (glfwGetMouseButton(w, b) == GLFW_PRESS) return true;
-  }
-  return false;
-}
-void deliverPendingFocusLoss() {
-  if (g_focus_lost_window == nullptr || anyMouseButtonDown(g_focus_lost_window)) return;
-  ImGui_ImplGlfw_WindowFocusCallback(g_focus_lost_window, GLFW_FALSE);
-  g_focus_lost_window = nullptr;
-}
 
 void hookViewportCallbacks() {
   for (ImGuiViewport *viewport : ImGui::GetPlatformIO().Viewports) {
     if (viewport->PlatformHandle == nullptr || viewport == ImGui::GetMainViewport()) continue;
     glfwSetKeyCallback((GLFWwindow *)viewport->PlatformHandle, keyCallback);
+  }
+}
+
+// Dialogs float out into their own OS windows, so clicking another cabana window would raise it over
+// the modals. Re-raise the whole modal stack, bottom to top, like native modal dialogs.
+void keepModalsInFront() {
+  ImGuiContext &g = *GImGui;
+  ImGuiWindow *top_modal = ImGui::GetTopMostPopupModal();
+  if (top_modal == nullptr) return;
+
+  // the top-most modal and any popups above it (combos, menus) may hold focus
+  int top_idx = -1;
+  for (int i = 0; i < g.OpenPopupStack.Size; ++i) {
+    if (g.OpenPopupStack[i].Window == top_modal) top_idx = i;
+  }
+  if (top_idx < 0) return;
+  auto allowed = [&](ImGuiWindow *w) {
+    for (int i = top_idx; i < g.OpenPopupStack.Size; ++i) {
+      if (g.OpenPopupStack[i].Window == w) return true;
+    }
+    return false;
+  };
+
+  bool stolen = false;
+  for (ImGuiViewport *viewport : ImGui::GetPlatformIO().Viewports) {
+    GLFWwindow *w = (GLFWwindow *)viewport->PlatformHandle;
+    if (w == nullptr || !glfwGetWindowAttrib(w, GLFW_FOCUSED)) continue;
+    if (!allowed(static_cast<ImGuiViewportP *>(viewport)->Window)) stolen = true;
+    break;
+  }
+  if (!stolen) return;
+
+  for (int i = 0; i <= top_idx; ++i) {
+    ImGuiWindow *w = g.OpenPopupStack[i].Window;
+    if (w == nullptr || !(w->Flags & ImGuiWindowFlags_Modal) || w->Viewport == nullptr) continue;
+    if (w->Viewport->Window != w || w->Viewport->PlatformHandle == nullptr) continue;  // own OS window only
+    glfwFocusWindow((GLFWwindow *)w->Viewport->PlatformHandle);
   }
 }
 
@@ -89,7 +97,6 @@ void paceFrame() {
 
 void renderFrame(GLFWwindow *window, MainWindow *win) {
   glfwPollEvents();
-  deliverPendingFocusLoss();
   utils::drainMainThreadQueue();
 
   int fb_w = 0, fb_h = 0;
@@ -111,6 +118,7 @@ void renderFrame(GLFWwindow *window, MainWindow *win) {
     GLFWwindow *backup_context = glfwGetCurrentContext();
     ImGui::UpdatePlatformWindows();
     hookViewportCallbacks();
+    keepModalsInFront();
     ImGui::RenderPlatformWindowsDefault();
     glfwMakeContextCurrent(backup_context);
   }
@@ -165,7 +173,8 @@ public:
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
-    io.ConfigViewportsNoDecoration = false;
+    io.ConfigViewportsNoDecoration = true;
+    io.ConfigDockingTransparentPayload = true;
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
@@ -174,7 +183,6 @@ public:
       throw std::runtime_error("ImGui_ImplGlfw_InitForOpenGL failed");
     }
     glfwSetKeyCallback(window, keyCallback);
-    glfwSetWindowFocusCallback(window, windowFocusCallback);
     if (!ImGui_ImplOpenGL3_Init("#version 330")) {
       ImGui_ImplGlfw_Shutdown();
       ImPlot::DestroyContext();

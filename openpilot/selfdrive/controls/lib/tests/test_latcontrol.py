@@ -188,7 +188,7 @@ class TestLatControlAbstract:
     """Test LatControl cannot be instantiated directly."""
     CP = create_mock_cp(mocker)
     with pytest.raises(TypeError):
-      LatControl(CP, mocker.MagicMock(), 0.01)
+      LatControl(CP, mocker.MagicMock(), 0.01)  # ty: ignore[abstract-class-instantiation]
 
   def test_update_is_abstract(self):
     """Test update method is abstract."""

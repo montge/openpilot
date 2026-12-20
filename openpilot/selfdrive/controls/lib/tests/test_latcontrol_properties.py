@@ -145,7 +145,7 @@ class TestLatControlPIDProperties:
     VM = create_mock_vm(mocker, steer_from_curvature=steer_from_curvature)
     params = create_mock_params(mocker, angle_offset_deg=angle_offset)
 
-    _, angle, log = controller.update(
+    _, angle, _log = controller.update(
       active=True, CS=CS, VM=VM, params=params, steer_limited_by_safety=False, desired_curvature=0.01, curvature_limited=False, lat_delay=0.1
     )
 

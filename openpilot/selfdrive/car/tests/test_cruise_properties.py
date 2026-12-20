@@ -14,6 +14,7 @@ from openpilot.selfdrive.car.cruise import (
   VCruiseHelper,
   V_CRUISE_MIN,
   V_CRUISE_MAX,
+  V_CRUISE_INITIAL,
   V_CRUISE_UNSET,
 )
 
@@ -72,24 +73,27 @@ class TestVCruiseHelperSpeedBoundsProperties:
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=v_ego * CV.KPH_TO_MS)  # v_ego in m/s
-    helper.initialize_v_cruise(CS, experimental_mode=False)
+    helper.initialize_v_cruise(CS, V_CRUISE_INITIAL)
 
     # Should be within bounds
     assert V_CRUISE_MIN <= helper.v_cruise_kph <= V_CRUISE_MAX
 
   @given(
     v_ego=st.floats(min_value=0.0, max_value=80.0, allow_nan=False, allow_infinity=False),
+    initial_speed=st.integers(min_value=0, max_value=255),
   )
   @HYPOTHESIS_SETTINGS
-  def test_initialize_experimental_clips_to_bounds(self, mocker, v_ego):
-    """Property: experimental mode initialization also clips to bounds."""
+  def test_initialize_any_initial_speed_clips_to_bounds(self, mocker, v_ego, initial_speed):
+    """Property: any configured initial speed is clipped to [V_CRUISE_INITIAL, V_CRUISE_MAX]."""
     CP = create_mock_cp(mocker, pcm_cruise=False)
     helper = VCruiseHelper(CP)
 
     CS = create_mock_cs(mocker, v_ego=v_ego * CV.KPH_TO_MS)
-    helper.initialize_v_cruise(CS, experimental_mode=True)
+    helper.initialize_v_cruise(CS, initial_speed)
 
-    assert V_CRUISE_MIN <= helper.v_cruise_kph <= V_CRUISE_MAX
+    assert V_CRUISE_INITIAL <= helper.v_cruise_kph <= V_CRUISE_MAX
+    # never initializes below the current speed or the configured speed (up to the max)
+    assert helper.v_cruise_kph >= min(round(max(v_ego, initial_speed)), V_CRUISE_MAX) - 1
 
 
 class TestVCruiseHelperNonPCMProperties:

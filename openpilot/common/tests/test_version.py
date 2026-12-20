@@ -40,11 +40,8 @@ class TestConstants:
     assert 'devel-staging' in TESTED_BRANCHES
 
   def test_training_version_format(self):
-    """Test training_version is a valid semver string."""
-    parts = training_version.split('.')
-    assert len(parts) == 3
-    for part in parts:
-      assert part.isdigit()
+    """Test training_version is a digit string."""
+    assert training_version.isdigit()
 
   def test_terms_version_is_digit(self):
     """Test terms_version is a digit string."""

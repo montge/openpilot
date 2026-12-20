@@ -498,12 +498,12 @@ class TestURLFileRead:
     mocker.patch('openpilot.tools.lib.url_file.Paths.download_cache_root', return_value="/tmp/cache")
     uf = URLFile("https://example.com/file.txt", cache=False)
 
-    mocker.patch.object(uf, 'read_aux', return_value=b"Hello World")
+    read_aux = mocker.patch.object(uf, 'read_aux', return_value=b"Hello World")
 
     result = uf.read(ll=11)
 
     assert result == b"Hello World"
-    uf.read_aux.assert_called_once_with(ll=11)
+    read_aux.assert_called_once_with(ll=11)
 
   def test_read_caches_chunk(self, mocker, tmp_path):
     """Test read caches chunks to disk."""
