@@ -44,3 +44,4 @@ rules:
   tasks:
     - Break into sections matching the design modules
     - Include test tasks alongside implementation tasks
+skillsScope: project

@@ -1,22 +1,22 @@
 # Agent Instructions
 
 This project uses **OpenSpec (OPSX)** for spec-driven development. The workflow is managed
-through Claude Code skills and slash commands.
+through skills.
 
 ## Available Commands
 
 | Command | Purpose |
 |---------|---------|
-| `/opsx:new` | Start a new change (proposal + artifacts) |
-| `/opsx:ff` | Fast-forward: generate all artifacts at once |
-| `/opsx:continue` | Create the next artifact for a change |
-| `/opsx:apply` | Implement tasks from a change |
-| `/opsx:verify` | Verify implementation matches artifacts |
-| `/opsx:archive` | Archive a completed change |
-| `/opsx:sync` | Sync delta specs to main specs |
-| `/opsx:bulk-archive` | Archive multiple changes at once |
-| `/opsx:explore` | Explore ideas before creating a change |
-| `/opsx:onboard` | Guided walkthrough of the full workflow |
+| `/openspec-new-change` | Start a new change (proposal + artifacts) |
+| `/openspec-ff-change` | Fast-forward: generate all artifacts at once |
+| `/openspec-continue-change` | Create the next artifact for a change |
+| `/openspec-apply-change` | Implement tasks from a change |
+| `/openspec-verify-change` | Verify implementation matches artifacts |
+| `/openspec-archive-change` | Archive a completed change |
+| `/openspec-sync-specs` | Sync delta specs to main specs |
+| `/openspec-bulk-archive-change` | Archive multiple changes at once |
+| `/openspec-explore` | Explore ideas before creating a change |
+| `/openspec-onboard` | Guided walkthrough of the full workflow |
 
 ## Key Paths
 
@@ -24,8 +24,7 @@ through Claude Code skills and slash commands.
 - `openspec/specs/` - Main capability specs (9 specs)
 - `openspec/changes/` - Active changes (proposal, design, tasks, delta specs)
 - `openspec/changes/archive/` - Completed changes (22 archived)
-- `.claude/commands/opsx/` - Slash command definitions
-- `.claude/skills/` - Skill definitions
+- `.agents/skills/` - Skill definitions (linked from `.claude/skills/`)
 
 ## When to Use OpenSpec
 
